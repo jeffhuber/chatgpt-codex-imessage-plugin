@@ -1439,18 +1439,19 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
     Emails and group chat IDs are returned as-is (exact match). Phone queries
-    with a country code ("+", or more than 10 digits without a national "0"
-    trunk prefix) return "+<E.164 digits>"; other phone queries return the
-    last 10 digits; contact names resolve to their Contacts key.
+    with a "+" return "+<E.164 digits>"; other phone queries return their
+    digits without leading zeros (trunk or "00" prefix), matched as a suffix;
+    contact names resolve to their Contacts key.
     """
     q = q.strip()
     if "@" in q or _GROUP_ID_RE.fullmatch(q):
         return q
     digits = re.sub(r"[^0-9]", "", q)
     if len(digits) >= 10:
-        if _has_country_code(q) or (len(digits) > 10 and not digits.startswith("0")):
+        if _has_country_code(q):
             return "+" + digits
-        return digits[-10:]
+        stripped = digits.lstrip("0")
+        return stripped if len(stripped) >= 10 else digits
     # Treat as a contact-name query.
     ql = q.lower()
     for key, name in contacts.items():
@@ -1469,8 +1470,8 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         if chat_filter.startswith("+"):
             want = _phone_e164(chat_filter)
             return any(_phone_e164(h) == want for h in phones)
-        want = _last10(chat_filter)
-        return any(_last10(h) == want for h in phones)
+        want = re.sub(r"[^0-9]", "", chat_filter)
+        return any(re.sub(r"[^0-9]", "", h).endswith(want) for h in phones)
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
 
