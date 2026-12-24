@@ -1795,7 +1795,12 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
 
 def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     handles = [h for h in (chat_id or "", sender or "") if h]
-    if "@" in chat_filter or _GROUP_ID_RE.fullmatch(chat_filter):
+    if (
+        "@" in chat_filter
+        or _GROUP_ID_RE.fullmatch(chat_filter)
+        or _UUID_RE.search(chat_filter)
+        or chat_filter.lower().startswith("urn:")
+    ):
         return any(h.lower() == chat_filter.lower() for h in handles)
     if _PHONE_HANDLE_RE.fullmatch(_clean_phone(chat_filter)) and _phone_digits(chat_filter):
         # Any digits-only query matches phone handles only, never emails or groups.

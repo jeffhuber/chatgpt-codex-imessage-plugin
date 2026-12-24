@@ -711,6 +711,16 @@ print(module.ALLOWLIST_PATH)
             "+15552234567",
         )
 
+    def test_opaque_chat_filters_match_exactly(self) -> None:
+        uuid = "3F2504E0-4F89-11D3-9A0C-0305E82C3301"
+        for q in (uuid, "urn:biz:12345", "URN:biz:2125550123"):
+            f = helper.resolve_chat_filter(q, {})
+            self.assertTrue(helper.chat_filter_matches(q, "", f), q)
+            self.assertTrue(helper.chat_filter_matches(q.lower(), "", f), q)
+            for other in ("x" + q, q + "x", "chat" + q, q + "@evil.example"):
+                self.assertFalse(helper.chat_filter_matches(other, "", f), (q, other))
+        self.assertFalse(helper.chat_filter_matches("+12125550123", "", "URN:biz:2125550123"))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
