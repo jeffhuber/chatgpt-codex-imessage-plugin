@@ -567,8 +567,10 @@ def _contact_keys(h: str) -> list[str]:
             return [key]
         keys = [key, key[1:]]  # Contacts saved bare: all digits first
         cc, national = _split_cc(key[1:])
-        if cc != "1" and not national.startswith("0") and len(national) >= 10:
+        if cc != "1" and not national.startswith("0") and len(national) >= 9:
             keys.append("0" + national)  # Contacts saved with a trunk 0
+        if cc != "1" and len(national) > 10:
+            keys.append(national)  # long national numbers saved bare ("11 91234 5678")
         if cc in _TRUNK_PREFIX:
             keys.append(_TRUNK_PREFIX[cc] + national)  # "8 912 ..." for +7
         if cc != "1":
@@ -1768,7 +1770,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         phones = [h for h in handles if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))]
         if _has_country_code(chat_filter) or _qualified_digits(chat_filter):
             want = _phone_e164(chat_filter)
-            if want:
+            if len(want) >= _MIN_INTL_PHONE_DIGITS:
                 return any(
                     _phone_e164(h) == want
                     or (

@@ -648,6 +648,21 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("8123 4567",), blocklist=())
         self.assertFalse(helper.is_read_allowed("81234567", "", allow))
 
+    def test_long_and_trunk_national_contact_keys_and_short_plus_filters(self) -> None:
+        for e164, saved in (
+            ("+5511912345678", "11 91234 5678"),
+            ("+8613800138000", "138 0013 8000"),
+            ("+33612345678", "06 12 34 56 78"),
+        ):
+            key = helper._normalize_handle(saved)
+            self.assertIn(key, helper._contact_keys(e164), saved)
+            self.assertEqual(helper.lookup_name(e164, "", {key: "Ann"}), "Ann", saved)
+        self.assertNotIn("5552234567", helper._contact_keys("+15552234567")[:2])
+        self.assertFalse(helper.chat_filter_matches("12345", "", "+12345"))
+        self.assertFalse(helper.chat_filter_matches("12345(smsfp)", "", "+12345"))
+        self.assertTrue(helper.chat_filter_matches("+12345", "", "+12345"))
+        self.assertFalse(helper.chat_filter_matches("+4412345", "", "+12345"))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
