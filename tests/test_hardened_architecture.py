@@ -492,6 +492,37 @@ print(module.ALLOWLIST_PATH)
             ],
         )
 
+    def test_bare_nanp_handles_find_plus_one_contacts(self) -> None:
+        contacts = {"+14155552671": "Alice"}
+        for handle in ("4155552671", "(415) 555-2671", "14155552671", "+14155552671"):
+            self.assertEqual(helper.lookup_name(handle, "", contacts), "Alice", handle)
+            self.assertEqual(helper._resolve_contact_name(handle, contacts), "Alice", handle)
+
+    def test_annotated_allowlist_entry_does_not_show_contact(self) -> None:
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("4155552671 (Alice Smith)",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("+14155552671", "+14155552671", allow))
+        self.assertEqual(helper.filter_contacts({"4155552671": "Alice"}, allow), {})
+        block = helper.PrivacyPolicy(
+            mode="blocklist", allowlist=(), blocklist=("4155552671 (Alice Smith)",)
+        )
+        self.assertEqual(helper.filter_contacts({"4155552671": "Alice"}, block), {})
+
+    def test_contacts_lookup_dedupes_plus_one_duplicates(self) -> None:
+        contacts = {"5551234567": "Bob", "+15551234567": "Bob", "+445551234567": "Bob UK"}
+        policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
+        with mock.patch.object(helper, "bridge_role", return_value="assistant"):
+            result = helper.action_contacts_lookup({"name": "bob"}, None, contacts, policy)
+        self.assertEqual(
+            result["matches"],
+            [
+                {"name": "Bob", "phone_last10": "5551234567", "phone": "+15551234567"},
+                {"name": "Bob UK", "phone_last10": "5551234567", "phone": "+445551234567"},
+            ],
+        )
+        self.assertEqual(result["match_count"], 2)
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):

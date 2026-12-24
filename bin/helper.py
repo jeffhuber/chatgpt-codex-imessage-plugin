@@ -556,9 +556,15 @@ def _contact_keys(h: str) -> list[str]:
     """Contacts keys to try for a handle: its full key, then its last 10 digits
     (Contacts numbers saved without a country code)."""
     key = _normalize_handle(h)
-    if key.startswith("+") and len(key) > 11:
-        return [key, key[-10:]]
-    return [key] if key else []
+    if not key:
+        return []
+    if key.startswith("+"):
+        return [key, key[-10:]] if len(key) > 11 else [key]
+    if "@" not in key and not _qualified_digits(h):
+        e164 = _phone_e164(h)
+        if e164:
+            return [key, "+" + e164]  # bare NANP handle, Contacts saved with +1
+    return [key]
 
 
 def load_contacts() -> dict[str, str]:
@@ -994,7 +1000,7 @@ def _matches_list(
         # Allowlisted phones must match by E.164 below, never by identical text.
         if not (exact_phone and is_phone) and any(entry.lower() == h.lower() for h in handles):
             return True
-        if not is_phone and not exact_phone:
+        if not is_phone and not exact_phone and not strict_bare:
             # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
             is_phone = (
                 "@" not in entry
@@ -1799,6 +1805,7 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
         raise ValueError("name must be a 1..100 char string")
     nl = name.lower()
     matches = []
+    seen: dict[tuple[str, str], dict[str, str]] = {}
     for handle, full_name in contacts.items():
         # Manager role: unfiltered contacts
         if bridge_role() != "manager" and not is_contact_visible(handle, privacy_policy):
@@ -1807,10 +1814,13 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
             if "@" in handle:
                 matches.append({"name": full_name, "email": handle})
             else:
-                match = {"name": full_name, "phone_last10": handle.lstrip("+")[-10:]}
+                last10 = handle.lstrip("+")[-10:]
+                match = seen.get((full_name, last10))
+                if match is None:
+                    match = seen[(full_name, last10)] = {"name": full_name, "phone_last10": last10}
+                    matches.append(match)
                 if handle.startswith("+"):
-                    match["phone"] = handle  # saved with a country code
-                matches.append(match)
+                    match.setdefault("phone", handle)  # saved with a country code
     return {"query": name, "match_count": len(matches), "matches": matches[:25]}
 
 

@@ -19,7 +19,7 @@
       "logical_name": "helper.py",
       "path": "bin/helper.py",
       "normalization": "identity",
-      "sha256": "393fd37e1e5aaa2e717439566681708a69dd6089e016ba6f68a69480c56b3fd1"
+      "sha256": "640c3ac721d7c0e81490bc0e96ad5e655080a40b57237fa05f62814c4884540c"
     },
     {
       "logical_name": "send_gate.py",
