@@ -891,7 +891,7 @@ def _clean_phone(s: str) -> str:
             continue
         if cat == "Nd":
             ch = str(unicodedata.digit(ch))
-        elif cat == "Pd":
+        elif cat == "Pd" or ch == "\u2212":
             ch = "-"
         elif ch.isspace():
             ch = " "
@@ -1475,7 +1475,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     if "@" in q or _GROUP_ID_RE.fullmatch(q):
         return q
     digits = _phone_digits(q)
-    if _is_phone_handle(q) and _has_country_code(q):
+    if _has_country_code(q) and len(digits) >= _MIN_INTL_PHONE_DIGITS:
         return "+" + digits
     if len(digits) >= 10:
         stripped = digits.lstrip("0")

@@ -268,6 +268,15 @@ print(module.ALLOWLIST_PATH)
             self.assertFalse(helper.is_read_allowed("+445551234567", "", allow), repr(entry))
             self.assertFalse(helper.is_read_allowed(evil, evil, allow), repr(entry))
 
+    def test_unicode_minus_keeps_country_code(self) -> None:
+        query = "+44 7700\u2212900\u2212123"
+        f = helper.resolve_chat_filter(query, {})
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", f))
+        self.assertFalse(helper.chat_filter_matches("+1447700900123", "", f))
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(query,), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+447700900123", "", allow))
+        self.assertFalse(helper.is_read_allowed("+1447700900123", "", allow))
+
     def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
         for handle in ("+15551234567(smsfp)", "+15551234567(smsft)"):
             block = helper.PrivacyPolicy(
