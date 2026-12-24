@@ -882,7 +882,7 @@ _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
 _KEEP_ZERO_CC = ("39", "378", "379")
-_GROUP_ID_RE = re.compile(r"^(?:chat[A-Za-z0-9;_+.-]+|(?i:chat)[0-9]+)$")
+_GROUP_ID_RE = re.compile(r"^chat[A-Za-z0-9;_+.-]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
 
 
