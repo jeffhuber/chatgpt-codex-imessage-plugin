@@ -981,6 +981,8 @@ def _matches_list(
         entry = entry.strip()
         if not entry:
             continue
+        if any(entry.lower() == h.lower() for h in handles):
+            return True
         is_phone = _is_phone_handle(entry)
         if not is_phone and not exact_phone:
             # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
@@ -994,26 +996,28 @@ def _matches_list(
             if want and any(_is_phone_handle(h) and _phone_e164(h) == want for h in handles):
                 return True
         elif is_phone:
-            keys = _last10_keys(entry, both_readings=True)
+            keys = _last10_keys(entry, both_readings=not strict_bare)
             if any(
                 _is_phone_handle(h) and keys & _last10_keys(h, both_readings=not strict_bare)
                 for h in handles
             ):
                 return True
-        elif any(entry.lower() == h.lower() for h in handles):
-            # Emails, group chat IDs, and anything else: exact, case-insensitive.
-            return True
+        # Emails, group chat IDs, and anything else match only exactly (above).
     return False
 
 
 def _last10_keys(s: str, *, both_readings: bool) -> set[str]:
-    """Last 10 digits after any `+`/`00` prefix. A bare 10-digit number may
-    be a truncated Contacts key, so `both_readings` keeps it with and without
-    the `00` prefix (blocklists fail closed); otherwise only the raw digits."""
+    """Last 10 digits after any `+`/`00` prefix. `both_readings` (blocklists,
+    fail closed) also keeps the raw last 10 digits of a bare number. Otherwise
+    a bare 10-digit number may be a truncated Contacts key, so its leading
+    `00` is not read as a prefix."""
     digits = _phone_digits(s)
+    bare = not _has_country_code(s)
+    if bare and len(digits) == 10 and not both_readings:
+        return {digits}
     keys = {(_qualified_digits(s) or digits)[-10:]}
-    if len(digits) == 10 and not _has_country_code(s):
-        keys = keys | {digits} if both_readings else {digits}
+    if bare and both_readings and len(digits) >= 10:
+        keys.add(digits[-10:])
     keys.discard("")
     return keys
 
@@ -1559,9 +1563,8 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     handles = [h for h in (chat_id or "", sender or "") if h]
     if "@" in chat_filter or _GROUP_ID_RE.fullmatch(chat_filter):
         return any(h.lower() == chat_filter.lower() for h in handles)
-    if _is_phone_handle(chat_filter) or (
-        chat_filter.isdigit() and len(chat_filter) >= _MIN_INTL_PHONE_DIGITS
-    ):
+    if _PHONE_HANDLE_RE.fullmatch(_clean_phone(chat_filter)) and _phone_digits(chat_filter):
+        # Any digits-only query matches phone handles only, never emails or groups.
         phones = [h for h in handles if _is_phone_handle(h)]
         if _has_country_code(chat_filter):
             want = _phone_e164(chat_filter)

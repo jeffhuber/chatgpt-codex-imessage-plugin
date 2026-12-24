@@ -419,6 +419,27 @@ print(module.ALLOWLIST_PATH)
         f = helper.resolve_chat_filter("Claire", contacts)
         self.assertTrue(helper.chat_filter_matches("+33612345678", "", f))
 
+    def test_blocklist_non_phone_ids_with_digits_match_exactly(self) -> None:
+        for entry in ("urn:biz:12345678-1234-1234-1234-123456789012", "a1b2c3d4e5f6a7b8c9d0"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertTrue(helper.is_blocked(entry, entry, block), entry)
+            self.assertTrue(helper.is_blocked(entry.upper(), "", block), entry)
+
+    def test_long_double_zero_blocklist_keeps_raw_digits(self) -> None:
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("00123456789",))
+        self.assertTrue(helper.is_blocked("+123456789", "", block))
+        self.assertTrue(helper.is_blocked("0123456789", "0123456789", block))
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("00298123456",), blocklist=())
+        self.assertEqual(helper.filter_contacts({"0298123456": "Sydney"}, allow), {})
+
+    def test_short_numeric_queries_match_phones_only(self) -> None:
+        for q in ("555123", "555-123"):
+            f = helper.resolve_chat_filter(q, {})
+            self.assertFalse(helper.chat_filter_matches("+15555551234", "", f), q)
+            self.assertTrue(helper.chat_filter_matches("+1212555123", "", f), q)
+            self.assertFalse(helper.chat_filter_matches("555123@example.com", "", f), q)
+            self.assertFalse(helper.chat_filter_matches("chat555123", "", f), q)
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
