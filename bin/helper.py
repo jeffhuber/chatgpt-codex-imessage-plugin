@@ -895,8 +895,9 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_TOKEN_RE = re.compile(
-    r"(?:^|(?<=tel:)|(?<=[^\w:-]))\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9](?!\w)", re.I
+    r"(?<![0-9A-Za-z])\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9](?![0-9A-Za-z])"
 )
+_EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[^\s@<>\"'(),;]+")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
@@ -1021,10 +1022,12 @@ def _matches_list(
         if not is_phone and not exact_phone and not strict_bare:
             # Annotated blocklist entries ("Bob: +1 555 123 4567") block by the
             # numbers in them (fail closed); opaque IDs (urn:..., UUIDs) do not.
-            if not ("@" in entry or entry.lower().startswith("chat") or _UUID_RE.search(entry)):
+            lowered = entry.lower()
+            if not (lowered.startswith(("chat", "urn:")) or _UUID_RE.search(entry)):
+                text = _EMAIL_TOKEN_RE.sub(" ", _clean_phone(entry))
                 numbers = [
                     m.group()
-                    for m in _PHONE_TOKEN_RE.finditer(_clean_phone(entry))
+                    for m in _PHONE_TOKEN_RE.finditer(text)
                     if len(_phone_digits(m.group())) >= 10
                     or len(_qualified_digits(m.group())) >= _MIN_INTL_PHONE_DIGITS
                 ]
