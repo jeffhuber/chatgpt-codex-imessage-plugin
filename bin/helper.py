@@ -876,7 +876,7 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
-_PHONE_SUFFIX_RE = re.compile(r"\(sms[a-z]*\)$", re.IGNORECASE)
+_PHONE_SUFFIX_RE = re.compile(r"\(sms[a-z0-9_]*\)$", re.IGNORECASE)
 _GROUP_ID_RE = re.compile(r"^chat[0-9]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
 
@@ -920,11 +920,21 @@ def _has_country_code(s: str) -> bool:
 
 
 def _phone_e164(s: str) -> str:
-    """Country-code-qualified digits; bare 10-digit numbers are treated as NANP."""
+    """Country-code-qualified digits, or "" when the country is ambiguous.
+
+    `+CC` and `00CC` are qualified; bare numbers count only as unambiguous
+    NANP (`NXX NXX XXXX` or `1 NXX NXX XXXX`).
+    """
     digits = _phone_digits(s)
-    if not _has_country_code(s) and len(digits) == 10:
+    if _has_country_code(s):
+        return digits
+    if digits.startswith("00"):
+        return digits[2:]
+    if len(digits) == 10 and digits[0] in "23456789":
         return "1" + digits
-    return digits
+    if len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789":
+        return digits
+    return ""
 
 
 def _matches_list(
@@ -948,10 +958,18 @@ def _matches_list(
         entry = entry.strip()
         if not entry:
             continue
-        if _is_phone_handle(entry):
+        is_phone = _is_phone_handle(entry)
+        if not is_phone and not exact_phone:
+            # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
+            is_phone = (
+                "@" not in entry
+                and not entry.lower().startswith("chat")
+                and len(_phone_digits(entry)) >= 10
+            )
+        if is_phone:
             norm = _phone_e164 if exact_phone else _last10
             want = norm(entry)
-            if any(_is_phone_handle(h) and norm(h) == want for h in handles):
+            if want and any(_is_phone_handle(h) and norm(h) == want for h in handles):
                 return True
         elif any(entry.lower() == h.lower() for h in handles):
             # Emails, group chat IDs, and anything else: exact, case-insensitive.
@@ -1477,6 +1495,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     digits = _phone_digits(q)
     if _has_country_code(q) and len(digits) >= _MIN_INTL_PHONE_DIGITS:
         return "+" + digits
+    if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
+        return "+" + digits[2:]
     if len(digits) >= 10:
         stripped = digits.lstrip("0")
         return stripped if len(stripped) >= 10 else digits
@@ -1499,7 +1519,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             want = _phone_e164(chat_filter)
             return any(_phone_e164(h) == want for h in phones)
         want = _phone_digits(chat_filter)
-        return any(_phone_e164(h).endswith(want) for h in phones)
+        return any((_phone_e164(h) or _phone_digits(h)).endswith(want) for h in phones)
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
 

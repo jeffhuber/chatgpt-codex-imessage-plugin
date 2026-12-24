@@ -278,7 +278,10 @@ print(module.ALLOWLIST_PATH)
         self.assertFalse(helper.is_read_allowed("+1447700900123", "", allow))
 
     def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
-        for handle in ("+15551234567(smsfp)", "+15551234567(smsft)"):
+        for handle in (
+            "+15551234567(smsfp)", "+15551234567(smsft)", "+15551234567(smsft_rm)",
+            "+15551234567(smsfp_rm)", "+15551234567(smsft_fi)",
+        ):
             block = helper.PrivacyPolicy(
                 mode="blocklist", allowlist=(), blocklist=("+1 555 123 4567",)
             )
@@ -295,6 +298,38 @@ print(module.ALLOWLIST_PATH)
             self.assertTrue(helper.chat_filter_matches(handle, "", f), handle)
             f = helper.resolve_chat_filter("555 123 4567", {})
             self.assertTrue(helper.chat_filter_matches(handle, "", f), handle)
+
+    def test_bare_non_nanp_allowlist_entries_need_country_code(self) -> None:
+        bare = helper.PrivacyPolicy(mode="allowlist", allowlist=("11 91234 5678",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("+11912345678", "", bare))
+        self.assertFalse(helper.is_read_allowed("+5511912345678", "", bare))
+        self.assertFalse(helper.is_read_allowed("11912345678", "", bare))
+        for entry in ("+55 11 91234 5678", "0055 11 91234 5678"):
+            br = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertTrue(helper.is_read_allowed("+5511912345678", "", br), entry)
+            self.assertFalse(helper.is_read_allowed("+11912345678", "", br), entry)
+        nanp = helper.PrivacyPolicy(mode="allowlist", allowlist=("1 555 123 4567",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+15551234567", "", nanp))
+
+    def test_double_zero_queries_keep_country_code(self) -> None:
+        f = helper.resolve_chat_filter("001234567890", {})
+        self.assertTrue(helper.chat_filter_matches("+1234567890", "", f))
+        self.assertFalse(helper.chat_filter_matches("+441234567890", "", f))
+        f = helper.resolve_chat_filter("0044 7700 900123", {})
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", f))
+        self.assertFalse(helper.chat_filter_matches("+3547700900123", "", f))
+
+    def test_annotated_blocklist_entries_fail_closed(self) -> None:
+        evil = "5551234567@evil.example"
+        for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertFalse(helper.is_read_allowed("+15551234567", "", block), entry)
+            self.assertTrue(helper.is_read_allowed(evil, evil, block), entry)
+            self.assertTrue(helper.is_read_allowed("chat5551234567", "", block), entry)
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertFalse(helper.is_read_allowed("+15551234567", "", allow), entry)
+        group = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("chat5551234567",))
+        self.assertTrue(helper.is_read_allowed("+15551234567", "", group))
 
     def test_short_international_numbers_are_phones(self) -> None:
         faroe = "+298123456"

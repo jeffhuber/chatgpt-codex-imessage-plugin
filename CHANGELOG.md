@@ -12,7 +12,9 @@ The file-bridge protocol has its own major/minor compatibility version.
   exactly and phone filters only against phone handles. Blocklists still match
   phones by last 10 digits (fail closed). Non-US allowlist entries need `+CC`.
   Phone matching accepts Unicode separators, `tel:`, chat.db `(smsfp)` /
-  `(smsft)` suffixes, and `+CC` numbers shorter than 10 digits.
+  `(smsft)` suffixes, and `+CC` numbers shorter than 10 digits. Bare
+  allowlist numbers authorize only unambiguous NANP numbers (`00CC` also
+  counts as a country code), and annotated blocklist phone entries still block.
 
 ## 1.4.8 - 2026-09-13
 
