@@ -675,7 +675,7 @@ def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
         _qualified_digits(h)
         or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
         or (_phone_e164(h) and not _phone_digits(h).startswith("0"))
-        or len(_phone_digits(h).lstrip("0")) < _MIN_INTL_PHONE_DIGITS
+        or len(_phone_digits(h).lstrip("0")) < _MIN_NATIONAL_DIGITS
     ):
         return ""
     names = {
@@ -701,7 +701,11 @@ def _national_matches(h: str, e164: str, *, allow_nanp: bool = False) -> bool:
     cc, national = e164[:cc_len], e164[cc_len:]
     if cc not in _KEEP_ZERO_CC:
         digits = digits.lstrip("0")
-    return len(national) >= _MIN_INTL_PHONE_DIGITS and digits == national
+    return (
+        len(e164) >= _MIN_INTL_PHONE_DIGITS
+        and len(national) >= _MIN_NATIONAL_DIGITS
+        and digits == national
+    )
 
 
 def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
@@ -964,6 +968,7 @@ def _is_country_code(d: str) -> bool:
     return len(d) == (2 if d[:2] in _TWO_DIGIT_CC else 3)
 _GROUP_ID_RE = re.compile(r"^chat[A-Za-z0-9;_+.-]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
+_MIN_NATIONAL_DIGITS = 6  # shortest national numbers, e.g. Faroe Islands +298 123456
 
 
 def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
@@ -1659,7 +1664,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         return q
     if _GROUP_ID_RE.fullmatch(q):
         # "Chatfield" may be a whole word of a contact name; otherwise it's a group ID.
-        if q.isalpha():
+        if q.isalpha() and not re.fullmatch(r"chat[0-9a-f]+", q, re.IGNORECASE):
             for key, name in contacts.items():
                 if q.lower() in re.findall(r"[a-z]+", name.lower()):
                     return key

@@ -516,6 +516,21 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.lookup_name("chat2125550123", "", {"+12125550123": "Bob"}), "")
         self.assertEqual(helper._contact_keys("2125550123"), ["2125550123", "+12125550123"])
 
+    def test_six_digit_national_numbers_and_hex_group_ids(self) -> None:
+        faroe = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+298 123456",))
+        self.assertFalse(helper.is_read_allowed("123456", "", faroe))
+        self.assertFalse(helper.is_read_allowed("0123456", "", faroe))
+        self.assertTrue(helper.is_read_allowed("23456", "", faroe))
+        self.assertTrue(helper.is_read_allowed("123457", "", faroe))
+        self.assertTrue(helper.chat_filter_matches("123456", "", "+298123456"))
+        self.assertFalse(helper._national_matches("12345", "29812345"))
+        self.assertEqual(helper._national_contact_name("123456", {"+298123456": "Ole"}), "Ole")
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+298 123456",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("123456", "", allow))
+        contacts = {"+15552234567": "Chatabcdef Smith", "+15553334567": "Ann Chatfield"}
+        self.assertEqual(helper.resolve_chat_filter("chatabcdef", contacts), "chatabcdef")
+        self.assertEqual(helper.resolve_chat_filter("Chatfield", contacts), "+15553334567")
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
