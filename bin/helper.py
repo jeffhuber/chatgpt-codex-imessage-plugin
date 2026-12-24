@@ -559,7 +559,7 @@ def _contact_keys(h: str) -> list[str]:
     if not key or "@" in key:
         return [key] if key else []
     if key.startswith("+"):
-        return [key, key[-10:]] if len(key) > 11 else [key]
+        return [key, key[-10:]] if len(key) >= 11 else [key]
     if not _qualified_digits(h):
         e164 = _phone_e164(h)
         if e164:
@@ -1602,7 +1602,10 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             want = _phone_e164(chat_filter)
             return any(_phone_e164(h) == want for h in phones)
         want = _phone_digits(chat_filter)
-        return any((_phone_e164(h) or _phone_digits(h)).endswith(want) for h in phones)
+        numbers = [_phone_e164(h) or _phone_digits(h) for h in phones]
+        if len(want) < _MIN_INTL_PHONE_DIGITS:
+            return any(want in n for n in numbers)  # partial, e.g. an area code
+        return any(n.endswith(want) for n in numbers)
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
 

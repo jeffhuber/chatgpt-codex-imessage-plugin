@@ -435,10 +435,27 @@ print(module.ALLOWLIST_PATH)
     def test_short_numeric_queries_match_phones_only(self) -> None:
         for q in ("555123", "555-123"):
             f = helper.resolve_chat_filter(q, {})
-            self.assertFalse(helper.chat_filter_matches("+15555551234", "", f), q)
+            self.assertTrue(helper.chat_filter_matches("+15555551234", "", f), q)
             self.assertTrue(helper.chat_filter_matches("+1212555123", "", f), q)
+            self.assertFalse(helper.chat_filter_matches("+12125550000", "", f), q)
             self.assertFalse(helper.chat_filter_matches("555123@example.com", "", f), q)
             self.assertFalse(helper.chat_filter_matches("chat555123", "", f), q)
+
+    def test_area_code_query_matches_phone_chats(self) -> None:
+        f = helper.resolve_chat_filter("415", {})
+        self.assertTrue(helper.chat_filter_matches("+14155552671", "", f))
+        self.assertFalse(helper.chat_filter_matches("+12125552671", "", f))
+        self.assertFalse(helper.chat_filter_matches("415@example.com", "", f))
+        self.assertFalse(helper.chat_filter_matches("chat415", "", f))
+        f = helper.resolve_chat_filter("06 12 34 56 78", {})
+        self.assertTrue(helper.chat_filter_matches("+33612345678", "", f))
+        self.assertFalse(helper.chat_filter_matches("+336123456789", "", f))
+
+    def test_ten_digit_e164_contacts_fall_back_to_bare_key(self) -> None:
+        for handle in ("+4532123456", "+6591234567"):
+            self.assertEqual(helper._contact_keys(handle), [handle, handle[1:]])
+            self.assertEqual(helper.lookup_name(handle, "", {handle[1:]: "Saved bare"}), "Saved bare")
+        self.assertEqual(helper._contact_keys("+298123456"), ["+298123456"])
 
     def test_bare_ambiguous_allowlist_entries_never_match_by_text(self) -> None:
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("11912345678",), blocklist=())
