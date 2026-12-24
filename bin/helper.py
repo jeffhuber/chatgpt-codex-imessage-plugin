@@ -555,6 +555,8 @@ def _normalize_handle(h: str) -> str:
 def _contact_keys(h: str) -> list[str]:
     """Contacts keys to try for a handle: its full key, then its last 10 digits
     (Contacts numbers saved without a country code)."""
+    if _GROUP_ID_RE.fullmatch(h.strip()):
+        return []
     key = _normalize_handle(h)
     if not key or "@" in key:
         return [key] if key else []
@@ -1057,6 +1059,11 @@ def _matches_list(
     if not entries:
         return False
     handles = [h.strip() for h in (chat_id or "", sender or "") if h and h.strip()]
+    if not exact_phone and not strict_bare:
+        # Dialing pauses ("+1,2125550123", "2125550123;123") still block (fail closed).
+        for h in list(handles):
+            if re.search(r"[,;]", h) and re.fullmatch(r"[+0-9().\-/ ,;]+", h):
+                handles += [re.sub(r"[,;]", "", h), re.split(r"[,;]", h)[0].strip()]
     for entry in entries:
         entry = entry.strip()
         if not entry:

@@ -494,6 +494,20 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+65 8123 4567",), blocklist=())
         self.assertFalse(helper.is_read_allowed("81234567", "", allow))
 
+    def test_blocklist_blocks_handles_with_dialing_pauses(self) -> None:
+        p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+12125550123",))
+        for handle in ("+1,2125550123", "+1;2125550123", "+1 212,555,0123", "2125550123;", "2125550123,,123"):
+            self.assertFalse(helper.is_read_allowed(handle, "", p), handle)
+        for handle in ("+1,2125550124", "2125550123@x.com", "chat2125550123"):
+            self.assertTrue(helper.is_read_allowed(handle, "", p), handle)
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+12125550123",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("+1,2125550123", "", allow))
+
+    def test_contact_keys_skip_group_ids(self) -> None:
+        self.assertEqual(helper._contact_keys("chat2125550123"), [])
+        self.assertEqual(helper.lookup_name("chat2125550123", "", {"+12125550123": "Bob"}), "")
+        self.assertEqual(helper._contact_keys("2125550123"), ["2125550123", "+12125550123"])
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
