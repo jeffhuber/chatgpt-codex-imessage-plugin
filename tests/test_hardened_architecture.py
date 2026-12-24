@@ -248,6 +248,59 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("+447700900123", "+447700900123", policy))
         self.assertFalse(helper.is_read_allowed("+17700900123", "+17700900123", policy))
 
+    def test_unicode_and_tel_formatted_phone_entries_match(self) -> None:
+        entries = (
+            "+1\u00a0555\u00a0123\u00a04567",
+            "\u202d+1 555 123 4567\u202c",
+            "+1\u2011555\u2011123\u20114567",
+            "+1 555\u2013123\u20134567",
+            "555/123-4567",
+            "tel:+15551234567",
+            "\uff0b\uff11\uff15\uff15\uff15\uff11\uff12\uff13\uff14\uff15\uff16\uff17",
+        )
+        evil = "5551234567@evil.example"
+        for entry in entries:
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertFalse(helper.is_read_allowed("+15551234567", "", block), repr(entry))
+            self.assertTrue(helper.is_read_allowed(evil, evil, block), repr(entry))
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertTrue(helper.is_read_allowed("+15551234567", "", allow), repr(entry))
+            self.assertFalse(helper.is_read_allowed("+445551234567", "", allow), repr(entry))
+            self.assertFalse(helper.is_read_allowed(evil, evil, allow), repr(entry))
+
+    def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
+        for handle in ("+15551234567(smsfp)", "+15551234567(smsft)"):
+            block = helper.PrivacyPolicy(
+                mode="blocklist", allowlist=(), blocklist=("+1 555 123 4567",)
+            )
+            self.assertFalse(helper.is_read_allowed(handle, handle, block), handle)
+            allow = helper.PrivacyPolicy(
+                mode="allowlist", allowlist=("+15551234567",), blocklist=()
+            )
+            self.assertTrue(helper.is_read_allowed(handle, "", allow), handle)
+            uk = helper.PrivacyPolicy(
+                mode="allowlist", allowlist=("+445551234567",), blocklist=()
+            )
+            self.assertFalse(helper.is_read_allowed(handle, "", uk), handle)
+            f = helper.resolve_chat_filter("+1 555 123 4567", {})
+            self.assertTrue(helper.chat_filter_matches(handle, "", f), handle)
+            f = helper.resolve_chat_filter("555 123 4567", {})
+            self.assertTrue(helper.chat_filter_matches(handle, "", f), handle)
+
+    def test_short_international_numbers_are_phones(self) -> None:
+        faroe = "+298123456"
+        lookalikes = ("298123456@evil.example", "chat298123456", "+1298123456")
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+298 123456",), blocklist=())
+        self.assertTrue(helper.is_read_allowed(faroe, faroe, allow))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+298 123456",))
+        self.assertFalse(helper.is_read_allowed(faroe, faroe, block))
+        f = helper.resolve_chat_filter("+298 123456", {})
+        self.assertTrue(helper.chat_filter_matches(faroe, faroe, f))
+        for other in lookalikes:
+            self.assertFalse(helper.is_read_allowed(other, other, allow), other)
+            self.assertTrue(helper.is_read_allowed(other, other, block), other)
+            self.assertFalse(helper.chat_filter_matches(other, other, f), other)
+
     def test_disallowed_contact_metadata_is_not_resolved(self) -> None:
         policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(), blocklist=())
         contacts = {"alice@example.com": "Alice Example"}

@@ -31,6 +31,7 @@ import sqlite3
 import stat
 import struct
 import sys
+import unicodedata
 import tempfile
 import time
 import traceback
@@ -874,27 +875,54 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
     return PrivacyPolicy(mode="blocklist", blocklist=tuple(policy), allowlist=())
 
 
-_PHONE_HANDLE_RE = re.compile(r"^[+0-9().\- ]+$")
+_PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
+_PHONE_SUFFIX_RE = re.compile(r"\(sms[a-z]*\)$", re.IGNORECASE)
 _GROUP_ID_RE = re.compile(r"^chat[0-9]+$", re.IGNORECASE)
+_MIN_INTL_PHONE_DIGITS = 7
+
+
+def _clean_phone(s: str) -> str:
+    """Drop `tel:`, chat.db suffixes like `(smsfp)` and Unicode format marks;
+    map Unicode digits, dashes and spaces to ASCII."""
+    out = []
+    for ch in unicodedata.normalize("NFKC", s or ""):
+        cat = unicodedata.category(ch)
+        if cat == "Cf":
+            continue
+        if cat == "Nd":
+            ch = str(unicodedata.digit(ch))
+        elif cat == "Pd":
+            ch = "-"
+        elif ch.isspace():
+            ch = " "
+        out.append(ch)
+    value = "".join(out).strip()
+    if value[:4].lower() == "tel:":
+        value = value[4:].strip()
+    return _PHONE_SUFFIX_RE.sub("", value).strip()
+
+
+def _phone_digits(s: str) -> str:
+    return re.sub(r"[^0-9]", "", _clean_phone(s))
 
 
 def _is_phone_handle(s: str) -> bool:
     """True only for phone-shaped handles: never emails or group chat IDs."""
-    value = (s or "").strip()
+    value = _clean_phone(s)
     if not value or not _PHONE_HANDLE_RE.fullmatch(value):
         return False
-    return len(re.sub(r"[^0-9]", "", value)) >= 10
+    n = len(re.sub(r"[^0-9]", "", value))
+    return n >= 10 or (_has_country_code(value) and n >= _MIN_INTL_PHONE_DIGITS)
 
 
 def _has_country_code(s: str) -> bool:
-    return (s or "").lstrip("( ").startswith("+")
+    return _clean_phone(s).lstrip("( ").startswith("+")
 
 
 def _phone_e164(s: str) -> str:
     """Country-code-qualified digits; bare 10-digit numbers are treated as NANP."""
-    value = (s or "").strip()
-    digits = re.sub(r"[^0-9]", "", value)
-    if not _has_country_code(value) and len(digits) == 10:
+    digits = _phone_digits(s)
+    if not _has_country_code(s) and len(digits) == 10:
         return "1" + digits
     return digits
 
@@ -932,8 +960,8 @@ def _matches_list(
 
 
 def _last10(s: str) -> str:
-    d = re.sub(r"[^0-9]", "", s or "")
-    return d[-10:] if len(d) >= 10 else ""
+    """Last 10 digits; shorter international numbers keep all their digits."""
+    return _phone_digits(s)[-10:]
 
 
 def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
@@ -1446,10 +1474,10 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     q = q.strip()
     if "@" in q or _GROUP_ID_RE.fullmatch(q):
         return q
-    digits = re.sub(r"[^0-9]", "", q)
+    digits = _phone_digits(q)
+    if _is_phone_handle(q) and _has_country_code(q):
+        return "+" + digits
     if len(digits) >= 10:
-        if _has_country_code(q):
-            return "+" + digits
         stripped = digits.lstrip("0")
         return stripped if len(stripped) >= 10 else digits
     # Treat as a contact-name query.
@@ -1467,10 +1495,10 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         return any(h.lower() == chat_filter.lower() for h in handles)
     if _is_phone_handle(chat_filter):
         phones = [h for h in handles if _is_phone_handle(h)]
-        if chat_filter.startswith("+"):
+        if _has_country_code(chat_filter):
             want = _phone_e164(chat_filter)
             return any(_phone_e164(h) == want for h in phones)
-        want = re.sub(r"[^0-9]", "", chat_filter)
+        want = _phone_digits(chat_filter)
         return any(_phone_e164(h).endswith(want) for h in phones)
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
