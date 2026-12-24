@@ -170,7 +170,8 @@ def main() -> int:
     if args.entry is None:
         parser.error(f"{args.action} requires an entry")
 
-    entry = validate_entry(args.entry)
+    # Remove matches stored text as-is so entries that no longer validate can be removed.
+    entry = validate_entry(args.entry) if args.action == "add" else args.entry.strip()
     if args.action == "add":
         entries.append(entry)
     else:

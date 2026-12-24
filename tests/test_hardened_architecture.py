@@ -640,6 +640,18 @@ class HardenedInstallerTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 configure_allowlist.validate_entry(value)
 
+    def test_allowlist_tool_removes_legacy_entries(self) -> None:
+        installed = []
+        with mock.patch.object(
+            configure_allowlist, "read_entries", return_value=["07700 900123", "+15551234567"]
+        ), mock.patch.object(
+            configure_allowlist, "install_entries", side_effect=lambda p, e: installed.append(e)
+        ), mock.patch.object(
+            sys, "argv", ["configure_allowlist.py", "remove", "07700 900123"]
+        ), mock.patch("builtins.print"):
+            self.assertEqual(configure_allowlist.main(), 0)
+        self.assertEqual(installed, [["+15551234567"]])
+
     def test_plist_separates_code_and_runtime_roots(self) -> None:
         template = (REPO_ROOT / "com.jeffhuber.chatgpt-codex-imessage.plist.template").read_text()
         self.assertIn("{{CODE_ROOT}}/bin/chatgpt-codex-imessage-helper", template)
