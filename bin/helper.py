@@ -683,6 +683,17 @@ def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
     return names.pop() if len(names) == 1 else ""
 
 
+def _national_matches(h: str, e164: str) -> bool:
+    """Whether bare national handle `h` ("07700900123") is `e164` ("447700900123")
+    dialed with a trunk 0: the digits before it must be one country code (not +1)."""
+    digits = _phone_digits(h)
+    if not digits.startswith("0") or _has_country_code(h):
+        return False
+    national = digits.lstrip("0")
+    cc = e164[: -len(national)] if e164.endswith(national) else ""
+    return len(national) >= _MIN_INTL_PHONE_DIGITS and cc != "1" and _is_country_code(cc)
+
+
 def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
     """Resolve the display name for a 1:1 chat or a message sender.
 
@@ -924,6 +935,7 @@ _PHONE_TOKEN_RE = re.compile(
     r"(?:\s*(?:x|ext\.?|extension)\s*[0-9]+)?(?![0-9A-Za-z])",
     re.IGNORECASE,
 )
+_HEX_ID_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9a-f]{16,}|[0-9A-F]{16,}")
 _EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[A-Za-z0-9.-]+")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
@@ -1061,7 +1073,7 @@ def _matches_list(
                     if len(_phone_digits(m.group(1))) >= 10
                     or len(_qualified_digits(m.group(1))) >= _MIN_INTL_PHONE_DIGITS
                 ]
-                if not numbers and not re.fullmatch(r"[0-9a-f-]+", entry, re.I):
+                if not numbers and not _HEX_ID_RE.fullmatch(entry):
                     # Letter-attached numbers ("Bob2125550123"); not hex IDs.
                     numbers = [
                         n
@@ -1661,7 +1673,9 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         if _has_country_code(chat_filter):
             want = _phone_e164(chat_filter)
             if want:
-                return any(_phone_e164(h) == want for h in phones)
+                return any(
+                    _phone_e164(h) == want or _national_matches(h, want) for h in phones
+                )
             # Too short to qualify: only the identical "+" number, never "".
             want = _phone_digits(chat_filter)
             return any(_has_country_code(h) and _phone_digits(h) == want for h in phones)

@@ -468,6 +468,19 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper._phone_e164("1 212 212 3456"), "12122123456")
         self.assertEqual(configure_allowlist.validate_entry("212 212 3456"), "212 212 3456")
 
+    def test_contact_name_query_finds_national_trunk_handle(self) -> None:
+        contacts = {"+447700900123": "Alice"}
+        want = helper.resolve_chat_filter("Alice", contacts)
+        self.assertEqual(want, "+447700900123")
+        self.assertTrue(helper.chat_filter_matches("07700900123", "", want))
+        self.assertTrue(helper.chat_filter_matches("07700 900123", "", want))
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", want))
+        self.assertFalse(helper.chat_filter_matches("07700900124", "", want))
+        self.assertFalse(helper.chat_filter_matches("7700900123@example.com", "", want))
+        self.assertFalse(helper.chat_filter_matches("+337700900123", "", want))
+        self.assertFalse(helper.chat_filter_matches("05552234567", "", "+15552234567"))
+        self.assertFalse(helper.chat_filter_matches("07700900123", "", "+4427700900123"))
+
     def test_national_trunk_handle_finds_unique_country_coded_contact(self) -> None:
         contacts = {"+447700900123": "Alice"}
         self.assertEqual(helper.lookup_name("07700900123", "", contacts), "Alice")
@@ -521,6 +534,8 @@ print(module.ALLOWLIST_PATH)
             "1234567890abcdef1234",
             "urn:biz:abc-13456789012",
             "abcdef1234567890",
+            "ABCDEF1234567890",
+            "0x1234567890",
             "5552234567@example.com",
             "Bob <5552234567@example.com>",
         ):
@@ -562,6 +577,9 @@ print(module.ALLOWLIST_PATH)
             "Bob+1-555-223-4567",
             "Bob(555) 223-4567",
             "Bob00 1 555 223 4567",
+            "Dad5552234567",
+            "Abe555-223-4567",
+            "dad5552234567",
             "Bob: +1 555 223 4567 ext123",
             "Bob: +1 555 223 4567 ext. 9",
             "+1 555 223 4567 x12 (Bob)",
