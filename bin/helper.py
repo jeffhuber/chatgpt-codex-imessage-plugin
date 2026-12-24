@@ -689,8 +689,12 @@ def _national_matches(h: str, e164: str) -> bool:
     digits = _phone_digits(h)
     if not digits.startswith("0") or _has_country_code(h):
         return False
-    national = digits.lstrip("0")
-    cc = e164[: -len(national)] if e164.endswith(national) else ""
+    return _is_cc_then(digits.lstrip("0"), e164)
+
+
+def _is_cc_then(national: str, e164: str) -> bool:
+    """Whether `e164` is one country code (not +1) followed by `national`."""
+    cc = e164[: -len(national)] if national and e164.endswith(national) else ""
     return len(national) >= _MIN_INTL_PHONE_DIGITS and cc != "1" and _is_country_code(cc)
 
 
@@ -1095,6 +1099,15 @@ def _matches_list(
                 for h in handles
             ):
                 return True
+            if not strict_bare:
+                # Short national handles ("81234567" for "+65 8123 4567") fail closed.
+                wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
+                for h in handles:
+                    if _has_country_code(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
+                        continue
+                    national = _phone_digits(h).lstrip("0")
+                    if any(_is_cc_then(national, w) for w in wants):
+                        return True
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
 
@@ -1674,7 +1687,10 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             want = _phone_e164(chat_filter)
             if want:
                 return any(
-                    _phone_e164(h) == want or _national_matches(h, want) for h in phones
+                    _phone_e164(h) == want
+                    or (not _has_country_code(h) and _phone_digits(h) == want)
+                    or _national_matches(h, want)
+                    for h in phones
                 )
             # Too short to qualify: only the identical "+" number, never "".
             want = _phone_digits(chat_filter)
