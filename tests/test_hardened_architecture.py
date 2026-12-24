@@ -494,6 +494,19 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+65 8123 4567",), blocklist=())
         self.assertFalse(helper.is_read_allowed("81234567", "", allow))
 
+    def test_national_matches_shared_rules(self) -> None:
+        italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
+        self.assertFalse(helper.is_read_allowed("061234567", "", italy))
+        self.assertTrue(helper.is_read_allowed("61234567", "", italy))
+        self.assertTrue(helper.chat_filter_matches("81234567", "", "+6581234567"))
+        self.assertTrue(helper.chat_filter_matches("081234567", "", "+6581234567"))
+        self.assertTrue(helper.chat_filter_matches("061234567", "", "+39061234567"))
+        self.assertFalse(helper.chat_filter_matches("4155552671", "", "+444155552671"))
+        us = {"+15551234567": "Bob"}
+        for handle in ("0551234567", "chat0551234567", "chat05551234567", "05551234567@x.com"):
+            self.assertEqual(helper._national_contact_name(handle, us), "", handle)
+        self.assertEqual(helper._national_contact_name("81234567", {"+6581234567": "Wei"}), "Wei")
+
     def test_contact_query_finds_bare_international_handle(self) -> None:
         self.assertTrue(helper.chat_filter_matches("447700900123", "", "+447700900123"))
         self.assertFalse(helper.chat_filter_matches("447700900124", "", "+447700900123"))

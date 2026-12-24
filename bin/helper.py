@@ -666,36 +666,33 @@ def load_contacts() -> dict[str, str]:
 
 
 def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
-    """Display name for a national handle with a trunk 0 ("07700 900123"):
-    the one name among country-coded Contacts numbers ending in its digits.
+    """Display name for a national handle ("07700 900123"): the one name among
+    country-coded Contacts numbers it is the national form of.
     Display only; never used for authorization."""
-    digits = _phone_digits(h)
-    if not digits.startswith("0") or _has_country_code(h) or "@" in h:
-        return ""
-    national = digits.lstrip("0")
-    if len(national) < _MIN_INTL_PHONE_DIGITS:
-        return ""
     names = {
         name
         for key, name in contacts.items()
-        if key.startswith("+") and len(key) - 1 > len(national) and key.endswith(national)
+        if key.startswith("+") and _national_matches(h, key[1:])
     }
     return names.pop() if len(names) == 1 else ""
 
 
 def _national_matches(h: str, e164: str) -> bool:
-    """Whether bare national handle `h` ("07700900123") is `e164` ("447700900123")
-    dialed with a trunk 0: the digits before it must be one country code (not +1)."""
-    digits = _phone_digits(h)
-    if not digits.startswith("0") or _has_country_code(h):
+    """Whether bare phone handle `h` is the national form of `e164` digits under
+    one non-NANP country code: "07700900123" or "7700900123" for "447700900123";
+    the leading 0 stays significant for +39/+378/+379 ("061234567")."""
+    if _has_country_code(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
         return False
-    return _is_cc_then(digits.lstrip("0"), e164)
-
-
-def _is_cc_then(national: str, e164: str) -> bool:
-    """Whether `e164` is one country code (not +1) followed by `national`."""
-    cc = e164[: -len(national)] if national and e164.endswith(national) else ""
-    return len(national) >= _MIN_INTL_PHONE_DIGITS and cc != "1" and _is_country_code(cc)
+    digits = _phone_digits(h)
+    if not digits.startswith("0") and _phone_e164(h):
+        return False  # a bare NANP number, never another country's
+    if not e164 or e164[0] in "01":
+        return False
+    cc_len = 1 if e164[0] == "7" else 2 if e164[:2] in _TWO_DIGIT_CC else 3
+    cc, national = e164[:cc_len], e164[cc_len:]
+    if cc not in _KEEP_ZERO_CC:
+        digits = digits.lstrip("0")
+    return len(national) >= _MIN_INTL_PHONE_DIGITS and digits == national
 
 
 def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
@@ -1102,12 +1099,8 @@ def _matches_list(
             if not strict_bare:
                 # Short national handles ("81234567" for "+65 8123 4567") fail closed.
                 wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
-                for h in handles:
-                    if _has_country_code(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
-                        continue
-                    national = _phone_digits(h).lstrip("0")
-                    if any(_is_cc_then(national, w) for w in wants):
-                        return True
+                if any(_national_matches(h, w) for h in handles for w in wants):
+                    return True
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
 
