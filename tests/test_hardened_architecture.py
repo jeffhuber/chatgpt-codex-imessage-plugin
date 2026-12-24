@@ -540,9 +540,19 @@ print(module.ALLOWLIST_PATH)
             "bob@work.example:+15552234567",
             "bob@work.example;+15552234567",
             "bob@work.example,+1 555 223 4567",
+            "Chatfield: +1 555 223 4567",
+            "chat with Bob: +1 555 223 4567",
         ):
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
+
+    def test_short_plus_query_never_matches_unqualified_handles(self) -> None:
+        for handle in ("262966", "262966(smsfp)", "11912345678", "0123456"):
+            self.assertFalse(helper.chat_filter_matches(handle, "", "+123"), handle)
+        self.assertTrue(helper.chat_filter_matches("+123", "", "+123"))
+        self.assertFalse(helper.chat_filter_matches("+1234", "", "+123"))
+        self.assertTrue(helper.chat_filter_matches("+12345", "", "+12345"))
+        self.assertFalse(helper.chat_filter_matches("+4412345", "", "+12345"))
 
     def test_annotated_blocklist_entries_with_trunk_zero_block(self) -> None:
         for entry, handle in (

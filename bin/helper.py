@@ -1025,8 +1025,11 @@ def _matches_list(
         if not is_phone and not exact_phone and not strict_bare:
             # Annotated blocklist entries ("Bob: +1 555 123 4567") block by the
             # numbers in them (fail closed); opaque IDs (urn:..., UUIDs) do not.
-            lowered = entry.lower()
-            if not (lowered.startswith(("chat", "urn:")) or _UUID_RE.search(entry)):
+            if not (
+                _GROUP_ID_RE.fullmatch(entry)
+                or entry.lower().startswith("urn:")
+                or _UUID_RE.search(entry)
+            ):
                 text = _EMAIL_TOKEN_RE.sub(" ", _clean_phone(entry))
                 numbers = [
                     m.group().strip()
@@ -1625,7 +1628,11 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         phones = [h for h in handles if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))]
         if _has_country_code(chat_filter):
             want = _phone_e164(chat_filter)
-            return any(_phone_e164(h) == want for h in phones)
+            if want:
+                return any(_phone_e164(h) == want for h in phones)
+            # Too short to qualify: only the identical "+" number, never "".
+            want = _phone_digits(chat_filter)
+            return any(_has_country_code(h) and _phone_digits(h) == want for h in phones)
         want = _phone_digits(chat_filter)
         numbers = [_phone_e164(h) or _phone_digits(h) for h in phones]
         if len(want) < _MIN_INTL_PHONE_DIGITS:
