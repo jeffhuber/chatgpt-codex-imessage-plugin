@@ -510,7 +510,12 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.filter_contacts({"4155552671": "Alice"}, block), {})
 
     def test_contacts_lookup_dedupes_plus_one_duplicates(self) -> None:
-        contacts = {"5551234567": "Bob", "+15551234567": "Bob", "+445551234567": "Bob UK"}
+        contacts = {
+            "5551234567": "Bob",
+            "+15551234567": "Bob",
+            "+445551234567": "Bob UK",
+            "+335551234567": "Bob",
+        }
         policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
         with mock.patch.object(helper, "bridge_role", return_value="assistant"):
             result = helper.action_contacts_lookup({"name": "bob"}, None, contacts, policy)
@@ -519,9 +524,10 @@ print(module.ALLOWLIST_PATH)
             [
                 {"name": "Bob", "phone_last10": "5551234567", "phone": "+15551234567"},
                 {"name": "Bob UK", "phone_last10": "5551234567", "phone": "+445551234567"},
+                {"name": "Bob", "phone_last10": "5551234567", "phone": "+335551234567"},
             ],
         )
-        self.assertEqual(result["match_count"], 2)
+        self.assertEqual(result["match_count"], 3)
 
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"

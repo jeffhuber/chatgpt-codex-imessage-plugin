@@ -1815,9 +1815,11 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
                 matches.append({"name": full_name, "email": handle})
             else:
                 last10 = handle.lstrip("+")[-10:]
-                match = seen.get((full_name, last10))
+                # Merge only one number saved both with and without +1.
+                number = "+" + (_phone_e164(handle) or handle.lstrip("+"))
+                match = seen.get((full_name, number))
                 if match is None:
-                    match = seen[(full_name, last10)] = {"name": full_name, "phone_last10": last10}
+                    match = seen[(full_name, number)] = {"name": full_name, "phone_last10": last10}
                     matches.append(match)
                 if handle.startswith("+"):
                     match.setdefault("phone", handle)  # saved with a country code
