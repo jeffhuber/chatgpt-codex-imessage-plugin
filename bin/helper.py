@@ -874,42 +874,55 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
     return PrivacyPolicy(mode="blocklist", blocklist=tuple(policy), allowlist=())
 
 
-def _matches_list(chat_id: str, sender: str, entries: tuple[str, ...] | list[str]) -> bool:
+_PHONE_HANDLE_RE = re.compile(r"^\+?[0-9().\- ]+$")
+
+
+def _is_phone_handle(s: str) -> bool:
+    """True only for phone-shaped handles: never emails or group chat IDs."""
+    value = (s or "").strip()
+    if not value or not _PHONE_HANDLE_RE.fullmatch(value):
+        return False
+    return len(re.sub(r"[^0-9]", "", value)) >= 10
+
+
+def _phone_e164(s: str) -> str:
+    """Country-code-qualified digits; bare 10-digit numbers are treated as NANP."""
+    value = (s or "").strip()
+    digits = re.sub(r"[^0-9]", "", value)
+    if not value.startswith("+") and len(digits) == 10:
+        return "1" + digits
+    return digits
+
+
+def _matches_list(
+    chat_id: str,
+    sender: str,
+    entries: tuple[str, ...] | list[str],
+    *,
+    exact_phone: bool = True,
+) -> bool:
+    """Match message handles against policy entries by handle type.
+
+    Phone entries match phone handles only, never emails or group chat IDs.
+    With `exact_phone` they compare full E.164 numbers, so foreign numbers that
+    share the last 10 digits do not match; blocklists pass False so national
+    formats without a country code still block (fail closed).
+    """
     if not entries:
         return False
-    cid = chat_id or ""
-    snd = sender or ""
-    cid_l10 = _last10(cid)
-    snd_l10 = _last10(snd)
+    handles = [h.strip() for h in (chat_id or "", sender or "") if h and h.strip()]
     for entry in entries:
-        entry_l10 = _last10(entry)
-        lowered = entry.lower()
-        # Group chat IDs (starting with "chat") must match exactly, never via last-10.
-        # This prevents "chat1234567890" from colliding with phone "+11234567890".
-        entry_is_group = lowered.startswith("chat")
-        cid_is_group = cid.lower().startswith("chat")
-        snd_is_group = snd.lower().startswith("chat")
-        
-        # Email: exact case-insensitive match
-        if "@" in entry and (lowered == cid.lower() or lowered == snd.lower()):
+        entry = entry.strip()
+        if not entry:
+            continue
+        if _is_phone_handle(entry):
+            norm = _phone_e164 if exact_phone else _last10
+            want = norm(entry)
+            if any(_is_phone_handle(h) and norm(h) == want for h in handles):
+                return True
+        elif any(entry.lower() == h.lower() for h in handles):
+            # Emails, group chat IDs, and anything else: exact, case-insensitive.
             return True
-        
-        # Group chat ID entry: exact case-insensitive match only
-        if entry_is_group:
-            if lowered == cid.lower() or lowered == snd.lower():
-                return True
-        # Phone number entry: match last 10 digits, but check each side independently
-        elif entry_l10:
-            # Match against chat_id only if chat_id is not a group
-            if cid_l10 and not cid_is_group and entry_l10 == cid_l10:
-                return True
-            # Match against sender only if sender is not a group
-            if snd_l10 and not snd_is_group and entry_l10 == snd_l10:
-                return True
-        # Fallback: non-email, non-group entries lacking 10 digits match exactly
-        elif "@" not in entry:
-            if lowered == cid.lower() or lowered == snd.lower():
-                return True
     return False
 
 
@@ -918,8 +931,20 @@ def _last10(s: str) -> str:
     return d[-10:] if len(d) >= 10 else ""
 
 
+def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
+    """Contacts phone keys are only the last 10 digits (country unknown), so
+    they match phone entries by last 10 digits. Message read access is still
+    decided by `is_read_allowed`."""
+    resolved = _coerce_policy(policy)
+    if _matches_list(handle, handle, resolved.blocklist, exact_phone=False):
+        return False
+    if resolved.mode == "allowlist":
+        return _matches_list(handle, handle, resolved.allowlist, exact_phone=False)
+    return True
+
+
 def is_blocked(chat_id: str, sender: str, policy: PrivacyPolicy | list[str]) -> bool:
-    return _matches_list(chat_id, sender, _coerce_policy(policy).blocklist)
+    return _matches_list(chat_id, sender, _coerce_policy(policy).blocklist, exact_phone=False)
 
 
 def is_read_allowed(chat_id: str, sender: str, policy: PrivacyPolicy | list[str]) -> bool:
@@ -1362,8 +1387,7 @@ def fetch_messages(
         if not text and attrib:
             text = decode_attributed_body(attrib)
 
-        if chat_filter_substr and chat_filter_substr.lower() not in chat_id.lower() \
-                and chat_filter_substr.lower() not in sender.lower():
+        if chat_filter_substr and not chat_filter_matches(chat_id, sender, chat_filter_substr):
             continue
         if search and search.lower() not in text.lower():
             continue
@@ -1399,7 +1423,7 @@ def filter_contacts(
     return {
         handle: name
         for handle, name in contacts.items()
-        if is_read_allowed(handle, handle, policy)
+        if is_contact_visible(handle, policy)
     }
 
 
@@ -1407,19 +1431,42 @@ def filter_contacts(
 # Chat resolution: "Alex Example" | phone | email -> chat_identifier substring
 # ---------------------------------------------------------------------------
 def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
-    """Return a substring suitable for matching chat_identifier/sender."""
+    """Return a filter for `chat_filter_matches`.
+
+    Emails and group chat IDs are returned as-is (exact match). Phone queries
+    return "+<E.164 digits>" when a country code is given, else the last 10
+    digits; contact names resolve to their Contacts key.
+    """
+    q = q.strip()
+    if "@" in q or q.lower().startswith("chat"):
+        return q
     digits = re.sub(r"[^0-9]", "", q)
     if len(digits) >= 10:
+        if q.startswith("+") or len(digits) > 10:
+            return "+" + _phone_e164(q)
         return digits[-10:]
-    if "@" in q:
-        return q
     # Treat as a contact-name query.
-    ql = q.lower().strip()
-    for d10, name in contacts.items():
+    ql = q.lower()
+    for key, name in contacts.items():
         if ql in name.lower():
-            return d10
+            return key
     # No match — fall through to raw substring match, which usually fails.
     return q
+
+
+def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
+    handles = [h for h in (chat_id or "", sender or "") if h]
+    if "@" in chat_filter or chat_filter.lower().startswith("chat"):
+        return any(h.lower() == chat_filter.lower() for h in handles)
+    if _is_phone_handle(chat_filter):
+        phones = [h for h in handles if _is_phone_handle(h)]
+        if chat_filter.startswith("+"):
+            want = _phone_e164(chat_filter)
+            return any(_phone_e164(h) == want for h in phones)
+        want = _last10(chat_filter)
+        return any(_last10(h) == want for h in phones)
+    lowered = chat_filter.lower()
+    return any(lowered in h.lower() for h in handles)
 
 
 # ---------------------------------------------------------------------------
@@ -1634,7 +1681,7 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
     matches = []
     for handle, full_name in contacts.items():
         # Manager role: unfiltered contacts
-        if bridge_role() != "manager" and not is_read_allowed(handle, handle, privacy_policy):
+        if bridge_role() != "manager" and not is_contact_visible(handle, privacy_policy):
             continue
         if nl in full_name.lower():
             if "@" in handle:

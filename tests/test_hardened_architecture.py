@@ -142,6 +142,82 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("alice@example.com", "", policy))
         self.assertFalse(helper.is_read_allowed("alice@example.com.evil", "", policy))
 
+    def test_phone_entries_do_not_match_email_handles(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+15551234567",), blocklist=()
+        )
+        evil = "5551234567@evil.example"
+        self.assertFalse(helper.is_read_allowed(evil, evil, policy))
+        self.assertFalse(helper.is_read_allowed("chat5551234567", evil, policy))
+        self.assertTrue(helper.is_read_allowed("+15551234567", "+15551234567", policy))
+        self.assertTrue(helper.is_read_allowed("5551234567", "", policy))
+
+    def test_email_entries_with_digits_do_not_match_phone_handles(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("5551234567@corp.example",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("+15551234567", "+15551234567", policy))
+        self.assertTrue(
+            helper.is_read_allowed("5551234567@CORP.example", "", policy)
+        )
+
+    def test_phone_entries_do_not_match_foreign_numbers_sharing_last10(self) -> None:
+        for entry in ("+15551234567", "5551234567", "1 (555) 123-4567"):
+            policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertFalse(
+                helper.is_read_allowed("+445551234567", "+445551234567", policy), entry
+            )
+            self.assertTrue(
+                helper.is_read_allowed("+15551234567", "+15551234567", policy), entry
+            )
+        uk = helper.PrivacyPolicy(mode="allowlist", allowlist=("+447700900123",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+447700900123", "", uk))
+        self.assertFalse(helper.is_read_allowed("+17700900123", "", uk))
+
+    def test_blocklist_phone_entries_still_block_national_formats(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="blocklist", allowlist=(), blocklist=("07700 900123",)
+        )
+        self.assertFalse(helper.is_read_allowed("+447700900123", "", policy))
+        self.assertTrue(
+            helper.is_read_allowed("7700900123@example.com", "7700900123@example.com", policy)
+        )
+
+    def test_contact_visibility_uses_last10_keys_for_foreign_entries(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+447700900123",), blocklist=()
+        )
+        contacts = {
+            "7700900123": "Uma UK",
+            "7700900123@example.com": "Not Uma",
+        }
+        self.assertEqual(helper.filter_contacts(contacts, policy), {"7700900123": "Uma UK"})
+
+    def test_chat_history_by_contact_excludes_email_lookalikes(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist",
+            allowlist=("+15551234567", "5551234567@mallory.example"),
+            blocklist=(),
+        )
+        rows = [
+            {"chat_id": "+15551234567", "sender": "+15551234567", "text": "bob"},
+            {"chat_id": "5551234567@mallory.example", "sender": "5551234567@mallory.example", "text": "mallory"},
+            {"chat_id": "+445551234567", "sender": "+445551234567", "text": "foreign"},
+        ]
+
+        def history(query: str, contacts: dict[str, str]) -> list[str]:
+            chat_filter = helper.resolve_chat_filter(query, contacts)
+            matched = [
+                r for r in rows
+                if helper.chat_filter_matches(r["chat_id"], r["sender"], chat_filter)
+            ]
+            return [r["text"] for r in helper.apply_read_policy(matched, policy)]
+
+        self.assertEqual(history("Bob", {"5551234567": "Bob Example"}), ["bob"])
+        self.assertEqual(history("+1 555 123 4567", {}), ["bob"])
+        self.assertEqual(history("+44 5551234567", {}), [])
+        self.assertEqual(history("5551234567@mallory.example", {}), ["mallory"])
+
     def test_disallowed_contact_metadata_is_not_resolved(self) -> None:
         policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(), blocklist=())
         contacts = {"alice@example.com": "Alice Example"}
