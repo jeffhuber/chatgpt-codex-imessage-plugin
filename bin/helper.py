@@ -1116,6 +1116,8 @@ def _matches_list(
         # Allowlisted phones must match by E.164 below, never by identical text.
         if is_phone and strict_bare and not _phone_e164(entry):
             continue  # ambiguous bare entries ("447700900123") show no Contacts
+        if (exact_phone or strict_bare) and _is_short_national(entry):
+            continue  # "81234567" has no country; 6-digit short codes still match exactly
         if not (exact_phone and is_phone) and any(entry.lower() == h.lower() for h in handles):
             return True
         if not is_phone and not exact_phone and not strict_bare:
@@ -1199,6 +1201,15 @@ def _matches_list(
                 return True  # "8123 4567" blocks bare "81234567"
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
+
+
+def _is_short_national(entry: str) -> bool:
+    """A bare phone-shaped number of 7-9 digits: a national number of unknown country."""
+    return (
+        not _qualified_digits(entry)
+        and bool(_PHONE_HANDLE_RE.fullmatch(_clean_phone(entry)))
+        and _MIN_INTL_PHONE_DIGITS <= len(_phone_digits(entry)) <= 9
+    )
 
 
 def _is_bare_long(h: str) -> bool:

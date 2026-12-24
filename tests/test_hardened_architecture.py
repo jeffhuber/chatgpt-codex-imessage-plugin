@@ -908,6 +908,16 @@ print(module.ALLOWLIST_PATH)
         self.assertFalse(helper.is_read_allowed("11912345678", "11912345678", allow))
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("262966",), blocklist=())
         self.assertTrue(helper.is_read_allowed("262966", "262966", allow))
+        for entry in ("81234567", "8123 4567", "1234567", "081234567", "tel:81234567"):
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            for handle in (entry, "81234567", "+6581234567"):
+                self.assertFalse(helper.is_read_allowed(handle, handle, allow), (entry, handle))
+            self.assertEqual(helper.filter_contacts({"81234567": "Wei"}, allow), {}, entry)
+        for code in ("12345", "262966"):
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(code,), blocklist=())
+            self.assertTrue(helper.is_read_allowed(code, code, allow), code)
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("81234567",))
+        self.assertFalse(helper.is_read_allowed("81234567", "81234567", block))
 
     def test_short_double_zero_allowlist_shows_contact(self) -> None:
         key = helper._normalize_handle("0067712345")
