@@ -287,6 +287,17 @@ print(module.ALLOWLIST_PATH)
         # Bare unqualified short entry never authorizes
         bare_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("81234567",), blocklist=())
         self.assertEqual(helper.filter_contacts({"81234567": "SG Bob"}, bare_policy), {})
+        # 10-digit national contact ("06 12 34 56 78") visible for qualified "+33 6 12 34 56 78"
+        fr_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+33 6 12 34 56 78",), blocklist=())
+        self.assertEqual(
+            helper.filter_contacts({"0612345678": "FR Alice", "2125550123": "US Bob"}, fr_policy),
+            {"0612345678": "FR Alice"},
+        )
+
+        # Partial queries must not match inferred country codes on bare NANP handles
+        self.assertFalse(helper.chat_filter_matches("2125550123", "", "1212"))
+        self.assertTrue(helper.chat_filter_matches("+12125550123", "", "1212"))
+        self.assertTrue(helper.chat_filter_matches("2125550123", "", "212"))
 
         # Bare handles are not split as E.164 and do not drop significant leading zeros
         self.assertFalse(helper.chat_filter_matches("6581234567", "", "081234567"))
