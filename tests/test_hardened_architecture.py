@@ -333,7 +333,9 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("6771234@evil.example", "", block))
 
     def test_double_zero_blocklist_hides_contacts(self) -> None:
-        contacts = {"0298123456": "Faroe Friend", "5551234567": "Bob"}
+        key = helper._normalize_handle("00298123456")
+        self.assertEqual(key, "+298123456")
+        contacts = {key: "Faroe Friend", "5551234567": "Bob"}
         for entry in ("00298123456", "+298 123456"):
             block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertEqual(helper.filter_contacts(contacts, block), {"5551234567": "Bob"}, entry)
@@ -368,6 +370,48 @@ print(module.ALLOWLIST_PATH)
         f = helper.resolve_chat_filter("Faroe", contacts)
         self.assertTrue(helper.chat_filter_matches("+298123456", "", f))
         self.assertFalse(helper.chat_filter_matches("+1298123456", "", f))
+
+    def test_non_numeric_group_ids_match_exactly(self) -> None:
+        for gid in ("chatABC", "chatA1234567890", "chat;-;x.y"):
+            f = helper.resolve_chat_filter(gid, {})
+            self.assertEqual(f, gid)
+            self.assertTrue(helper.chat_filter_matches(gid, "", f), gid)
+            self.assertFalse(helper.chat_filter_matches(gid + "123", "", f), gid)
+            self.assertFalse(helper.chat_filter_matches("+11234567890", "+11234567890", f), gid)
+        contacts = {"7700900123": "Ann Chatfield"}
+        self.assertEqual(helper.resolve_chat_filter("chatfield", contacts), "7700900123")
+
+    def test_significant_zero_after_country_code_is_kept(self) -> None:
+        for entry in ("+39 (0)6 12345678", "0039 (0)6 12345678"):
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertTrue(helper.is_read_allowed("+390612345678", "", allow), entry)
+            self.assertFalse(helper.is_read_allowed("+39612345678", "", allow), entry)
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertTrue(helper.is_blocked("+390612345678", "", block), entry)
+            f = helper.resolve_chat_filter(entry, {})
+            self.assertTrue(helper.chat_filter_matches("+390612345678", "", f), entry)
+
+    def test_contact_keys_do_not_collide_across_countries(self) -> None:
+        sydney = {helper._normalize_handle("02 9812 3456"): "Sydney Office"}
+        for entry in ("+298123456", "00298123456", "+12345678"):
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertEqual(helper.filter_contacts(sydney, allow), {}, entry)
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+12345678",), blocklist=())
+        self.assertEqual(helper.filter_contacts({"0012345678": "Truncated"}, allow), {})
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("0012345678",))
+        self.assertTrue(helper.is_blocked("+12345678", "", block))
+
+    def test_contact_keys_drop_trunk_zero(self) -> None:
+        key = helper._normalize_handle("+33 (0)6 12 34 56 78")
+        self.assertEqual(key, "3612345678")
+        contacts = {key: "Claire"}
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+33 (0)6 12 34 56 78",), blocklist=()
+        )
+        self.assertEqual(helper.filter_contacts(contacts, allow), contacts)
+        self.assertEqual(helper.lookup_name("+33612345678", "+33612345678", contacts), "Claire")
+        f = helper.resolve_chat_filter("Claire", contacts)
+        self.assertTrue(helper.chat_filter_matches("+33612345678", "", f))
 
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"

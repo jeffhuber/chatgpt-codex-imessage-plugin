@@ -544,12 +544,11 @@ def _normalize_handle(h: str) -> str:
     s = h.strip()
     if "@" in s:
         return s.lower()
-    digits = re.sub(r"[^0-9]", "", s)
-    if len(digits) >= 10:
-        return digits[-10:]
-    if s.lstrip("( ").startswith("+") and len(digits) >= _MIN_INTL_PHONE_DIGITS:
-        return "+" + digits
-    return ""
+    digits = _phone_digits(s)
+    qualified = _qualified_digits(s)
+    if _MIN_INTL_PHONE_DIGITS <= len(qualified) < 10:
+        return "+" + qualified
+    return digits[-10:] if len(digits) >= 10 else ""
 
 
 def load_contacts() -> dict[str, str]:
@@ -881,7 +880,9 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
-_GROUP_ID_RE = re.compile(r"^chat[0-9]+$", re.IGNORECASE)
+# Italy, San Marino and the Vatican keep the 0 after the country code.
+_KEEP_ZERO_CC = ("39", "378", "379")
+_GROUP_ID_RE = re.compile(r"^(?:chat[A-Za-z0-9;_+.-]+|(?i:chat)[0-9]+)$")
 _MIN_INTL_PHONE_DIGITS = 7
 
 
@@ -904,8 +905,13 @@ def _clean_phone(s: str) -> str:
     if value[:4].lower() == "tel:":
         value = value[4:].strip()
     value = _PHONE_SUFFIX_RE.sub("", value).strip()
-    if value.lstrip("( ").startswith(("+", "00")):
-        value = re.sub(r"\(\s*0\s*\)", "", value)  # "+44 (0)20 ..." trunk zero
+    trunk = re.search(r"\(\s*0\s*\)", value)
+    if trunk and value.lstrip("( ").startswith(("+", "00")):
+        # "+44 (0)20 ..." drops the trunk zero; "+39 (0)6 ..." keeps it.
+        cc = re.sub(r"[^0-9]", "", value[: trunk.start()])
+        cc = cc[2:] if cc.startswith("00") else cc
+        keep = "0" if cc in _KEEP_ZERO_CC else ""
+        value = value[: trunk.start()] + keep + value[trunk.end():]
     return value
 
 
@@ -987,7 +993,7 @@ def _matches_list(
             if want and any(_is_phone_handle(h) and _phone_e164(h) == want for h in handles):
                 return True
         elif is_phone:
-            keys = _last10_keys(entry)
+            keys = _last10_keys(entry, is_entry=True)
             if any(_is_phone_handle(h) and keys & _last10_keys(h) for h in handles):
                 return True
         elif any(entry.lower() == h.lower() for h in handles):
@@ -996,11 +1002,14 @@ def _matches_list(
     return False
 
 
-def _last10_keys(s: str) -> set[str]:
-    """Last-10-digit keys: raw (as Contacts keys are built), without a `00`/`+`
-    prefix, and without leading zeros, so blocklists fail closed."""
+def _last10_keys(s: str, *, is_entry: bool = False) -> set[str]:
+    """Last 10 digits after any `+`/`00` prefix. A bare 10-digit handle may be
+    a truncated Contacts key, so its leading `00` is not read as a prefix;
+    a bare 10-digit entry keeps both readings so blocklists fail closed."""
     digits = _phone_digits(s)
-    keys = {digits[-10:], (_qualified_digits(s) or digits)[-10:], digits.lstrip("0")[-10:]}
+    keys = {(_qualified_digits(s) or digits)[-10:]}
+    if len(digits) == 10 and not _has_country_code(s):
+        keys = keys | {digits} if is_entry else {digits}
     keys.discard("")
     return keys
 
@@ -1222,7 +1231,8 @@ def validate_send_recipient(v: Any) -> str:
         return identifier.strip().lower()
 
     digits = re.sub(r"\D", "", identifier)
-    if len(digits) >= 10 and _PHONE_RE.fullmatch(identifier):
+    short_intl = identifier.strip().startswith("+") and len(digits) >= _MIN_INTL_PHONE_DIGITS
+    if (len(digits) >= 10 or short_intl) and _PHONE_RE.fullmatch(identifier):
         return identifier.strip()
 
     raise ValueError("send recipient must be a valid phone number or email address")
@@ -1513,7 +1523,14 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     contact names resolve to their Contacts key.
     """
     q = q.strip()
-    if "@" in q or _GROUP_ID_RE.fullmatch(q):
+    if "@" in q:
+        return q
+    if _GROUP_ID_RE.fullmatch(q):
+        # "chatfield" may be a contact name; numeric group IDs never are.
+        if not re.fullmatch(r"(?i:chat)[0-9]+", q):
+            for key, name in contacts.items():
+                if q.lower() in name.lower():
+                    return key
         return q
     digits = _phone_digits(q)
     if _has_country_code(q) and len(digits) >= _MIN_INTL_PHONE_DIGITS:

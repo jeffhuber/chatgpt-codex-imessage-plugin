@@ -43,6 +43,7 @@ class ValidationTests(unittest.TestCase):
     def test_send_recipient_accepts_supported_handles(self) -> None:
         for value in (
             "+14155551234",
+            "+298 123456",
             "(415) 555-1234",
             "415-555-1234",
             "alex@example.com",
@@ -54,6 +55,8 @@ class ValidationTests(unittest.TestCase):
         for value in (
             "chat123",
             "chatABC",
+            "+29812",
+            "298123456",
             "Alice Smith",
             "bad@no-dot",
             'foo"bar@example.com',
