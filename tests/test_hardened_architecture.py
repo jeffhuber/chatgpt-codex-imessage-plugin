@@ -541,10 +541,25 @@ print(module.ALLOWLIST_PATH)
             "bob@work.example;+15552234567",
             "bob@work.example,+1 555 223 4567",
             "Chatfield: +1 555 223 4567",
+            "Bob: +1 555 223 4567x123",
+            "Bob: +1 555 223 4567 ext123",
+            "Bob: +1 555 223 4567 ext. 9",
+            "+1 555 223 4567 x12 (Bob)",
             "chat with Bob: +1 555 223 4567",
         ):
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
+
+    def test_non_phone_queries_never_become_phone_filters(self) -> None:
+        urn = "urn:uuid:12345678-1234-1234-1234-123456789012"
+        self.assertEqual(helper.resolve_chat_filter(urn, {}), urn)
+        self.assertFalse(helper.chat_filter_matches("+13456789012", "", urn))
+        contacts = {"+15552234567": "Desk 4155552671 Lobby"}
+        self.assertEqual(
+            helper.resolve_chat_filter("Desk 4155552671", contacts), "+15552234567"
+        )
+        self.assertEqual(helper.resolve_chat_filter("(415) 555-2671", {}), "4155552671")
+        self.assertEqual(helper.resolve_chat_filter("+44 7700 900123", {}), "+447700900123")
 
     def test_short_plus_query_never_matches_unqualified_handles(self) -> None:
         for handle in ("262966", "262966(smsfp)", "11912345678", "0123456"):

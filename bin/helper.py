@@ -898,7 +898,9 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_TOKEN_RE = re.compile(
-    r"(?<![0-9A-Za-z])\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9](?![0-9A-Za-z])"
+    r"(?<![0-9A-Za-z])(\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9])"
+    r"(?:\s*(?:x|ext\.?|extension)\s*[0-9]+)?(?![0-9A-Za-z])",
+    re.IGNORECASE,
 )
 _EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[A-Za-z0-9.-]+")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
@@ -1032,10 +1034,10 @@ def _matches_list(
             ):
                 text = _EMAIL_TOKEN_RE.sub(" ", _clean_phone(entry))
                 numbers = [
-                    m.group().strip()
+                    m.group(1).strip()
                     for m in _PHONE_TOKEN_RE.finditer(text)
-                    if len(_phone_digits(m.group())) >= 10
-                    or len(_qualified_digits(m.group())) >= _MIN_INTL_PHONE_DIGITS
+                    if len(_phone_digits(m.group(1))) >= 10
+                    or len(_qualified_digits(m.group(1))) >= _MIN_INTL_PHONE_DIGITS
                 ]
                 is_phone = bool(numbers)
         if is_phone and exact_phone:
@@ -1600,14 +1602,14 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
                     return key
         return q
     digits = _phone_digits(q)
-    if _has_country_code(q) and len(digits) >= _MIN_INTL_PHONE_DIGITS:
-        return "+" + digits
-    if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
-        return "+" + digits[2:]
-    if len(digits) >= 10:
-        stripped = digits.lstrip("0")
-        return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
     if digits and _PHONE_HANDLE_RE.fullmatch(_clean_phone(q)):
+        if _has_country_code(q) and len(digits) >= _MIN_INTL_PHONE_DIGITS:
+            return "+" + digits
+        if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
+            return "+" + digits[2:]
+        if len(digits) >= 10:
+            stripped = digits.lstrip("0")
+            return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
         return q  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
