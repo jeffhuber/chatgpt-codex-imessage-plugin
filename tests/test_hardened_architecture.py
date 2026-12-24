@@ -531,6 +531,24 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.resolve_chat_filter("chatabcdef", contacts), "chatabcdef")
         self.assertEqual(helper.resolve_chat_filter("Chatfield", contacts), "+15553334567")
 
+    def test_sms_scheme_and_long_bare_contact_keys(self) -> None:
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+12125550123",))
+        for handle in ("sms:+12125550123", "SMS:2125550123", "smsto:+12125550123", "sms://+1 212 555 0123"):
+            self.assertFalse(helper.is_read_allowed(handle, "", block), handle)
+            self.assertFalse(helper.is_contact_visible(handle, block), handle)
+        us = helper.PrivacyPolicy(mode="allowlist", allowlist=("+17700900123",), blocklist=())
+        uk = helper.PrivacyPolicy(mode="allowlist", allowlist=("+447700900123",), blocklist=())
+        for number in ("447700900123", "44 7700 900123", "07700 900123"):
+            key = helper._normalize_handle(number)
+            self.assertNotEqual(key, "7700900123", number)
+            self.assertFalse(helper.is_contact_visible(key, us), number)
+            self.assertTrue(helper.is_contact_visible(key, uk), number)
+        self.assertTrue(helper.is_contact_visible("7700900123", us))
+        self.assertEqual(helper._normalize_handle("1 555 223 4567"), "5552234567")
+        self.assertEqual(helper.lookup_name("+447700900123", "", {"447700900123": "Ann"}), "Ann")
+        self.assertEqual(helper.lookup_name("+447700900123", "", {"07700900123": "Ann"}), "Ann")
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", "07700900123"))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
@@ -584,7 +602,8 @@ print(module.ALLOWLIST_PATH)
 
     def test_bare_international_handle_finds_country_coded_contact(self) -> None:
         self.assertEqual(
-            helper._contact_keys("447700900123"), ["+447700900123", "7700900123"]
+            helper._contact_keys("447700900123"),
+            ["+447700900123", "447700900123", "7700900123"],
         )
         contacts = {"+447700900123": "Alice", "7700900123": "Other"}
         self.assertEqual(helper._resolve_contact_name("447700900123", contacts), "Alice")

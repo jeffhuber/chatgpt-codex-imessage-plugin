@@ -549,6 +549,8 @@ def _normalize_handle(h: str) -> str:
     qualified = _qualified_digits(s)
     if len(qualified) >= _MIN_INTL_PHONE_DIGITS:
         return "+" + qualified
+    if len(digits) > 10 and not _phone_e164(s):
+        return digits  # bare international or national: keep every digit
     return digits[-10:] if len(digits) >= 10 else ""
 
 
@@ -561,14 +563,22 @@ def _contact_keys(h: str) -> list[str]:
     if not key or "@" in key:
         return [key] if key else []
     if key.startswith("+"):
-        return [key, key[-10:]] if len(key) >= 11 else [key]
+        if len(key) < 11:
+            return [key]
+        keys = [key, key[-10:], key[1:]]  # Contacts saved bare: 10 digits or all of them
+        cc_len = 1 if key[1] == "7" else 2 if key[1:3] in _TWO_DIGIT_CC else 3
+        national = key[1 + cc_len:]
+        if key[1] not in "01" and not national.startswith("0") and len(national) >= 10:
+            keys.append("0" + national)  # Contacts saved with a trunk 0
+        return list(dict.fromkeys(keys))
     if not _qualified_digits(h):
         e164 = _phone_e164(h)
         if e164:
             return [key, "+" + e164]  # bare NANP handle, Contacts saved with +1
         digits = _phone_digits(h)
         if len(digits) > 10:
-            return ["+" + digits, key]  # bare international handle, Contacts saved with +CC
+            # Bare international handle: Contacts saved with +CC, bare, or last 10.
+            return ["+" + digits, key, digits[-10:]]
     return [key]
 
 
@@ -972,7 +982,7 @@ _MIN_NATIONAL_DIGITS = 6  # shortest national numbers, e.g. Faroe Islands +298 1
 
 
 def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
-    """Drop `tel:`, trailing tags like `(smsfp)`/`(filtered)` and Unicode format marks;
+    """Drop `tel:`/`sms:`, trailing tags like `(smsfp)`/`(filtered)` and Unicode format marks;
     map Unicode digits, dashes and spaces to ASCII. Unless `keep_trunk`, drop a
     `(0)` right after a non-NANP country code."""
     out = []
@@ -988,8 +998,7 @@ def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
             ch = " "
         out.append(ch)
     value = "".join(out).strip()
-    if value[:4].lower() == "tel:":
-        value = value[4:].strip()
+    value = re.sub(r"^(?:tel|sms|smsto):(?://)?", "", value, flags=re.IGNORECASE).strip()
     value = _PHONE_SUFFIX_RE.sub("", value).strip()
     trunk = None if keep_trunk else re.search(r"\(\s*0\s*\)", value)
     cc = trunk and re.fullmatch(
@@ -1112,17 +1121,39 @@ def _matches_list(
                 *(_last10_keys(n, both_readings=not strict_bare, is_entry=True) for n in numbers)
             )
             if any(
-                _is_phone_handle(h) and keys & _last10_keys(h, both_readings=not strict_bare)
+                _is_phone_handle(h)
+                and not (strict_bare and _is_bare_long(h))
+                and keys & _last10_keys(h, both_readings=not strict_bare)
                 for h in handles
             ):
                 return True
-            if not strict_bare:
+            if strict_bare:
+                # Bare keys over 10 digits ("447700900123") carry their country:
+                # compare whole numbers, never the last 10 digits.
+                wants = [w for w in (_phone_e164(n) for n in numbers) if w]
+                if any(
+                    _is_bare_long(h)
+                    and any(_phone_digits(h) == w or _national_matches(h, w) for w in wants)
+                    for h in handles
+                ):
+                    return True
+            else:
                 # Short national handles ("81234567" for "+65 8123 4567") fail closed.
                 wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
                 if any(_national_matches(h, w) for h in handles for w in wants):
                     return True
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
+
+
+def _is_bare_long(h: str) -> bool:
+    """A bare phone handle over 10 digits that is not a +1 number."""
+    return (
+        _is_phone_handle(h)
+        and not _qualified_digits(h)
+        and len(_phone_digits(h)) > 10
+        and not _phone_e164(h)
+    )
 
 
 def _last10_keys(s: str, *, both_readings: bool, is_entry: bool = False) -> set[str]:
@@ -1714,6 +1745,8 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             return any(_has_country_code(h) and _phone_digits(h) == want for h in phones)
         want = _phone_digits(chat_filter)
         numbers = [_phone_e164(h) or _phone_digits(h) for h in phones]
+        if len(want.lstrip("0")) >= _MIN_INTL_PHONE_DIGITS:
+            want = want.lstrip("0")  # a national number with a trunk 0
         if len(want) < _MIN_INTL_PHONE_DIGITS:
             return any(want in n for n in numbers)  # partial, e.g. an area code
         return any(n.endswith(want) for n in numbers)
