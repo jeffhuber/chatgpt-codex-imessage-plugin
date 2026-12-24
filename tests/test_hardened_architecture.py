@@ -549,6 +549,20 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.lookup_name("+447700900123", "", {"07700900123": "Ann"}), "Ann")
         self.assertTrue(helper.chat_filter_matches("+447700900123", "", "07700900123"))
 
+    def test_ambiguous_bare_allowlist_entry_and_contact_key_order(self) -> None:
+        legacy = helper.PrivacyPolicy(mode="allowlist", allowlist=("447700900123",), blocklist=())
+        for key in ("7700900123", "447700900123", "+447700900123"):
+            self.assertFalse(helper.is_contact_visible(key, legacy), key)
+        self.assertFalse(helper.is_read_allowed("+447700900123", "", legacy))
+        nanp = helper.PrivacyPolicy(mode="allowlist", allowlist=("555 223 4567",), blocklist=())
+        self.assertTrue(helper.is_contact_visible("5552234567", nanp))
+        self.assertEqual(
+            helper._contact_keys("+447700900123"),
+            ["+447700900123", "447700900123", "07700900123", "7700900123"],
+        )
+        contacts = {"7700900123": "Other", "07700900123": "Ann"}
+        self.assertEqual(helper.lookup_name("+447700900123", "", contacts), "Ann")
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))

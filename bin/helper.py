@@ -565,11 +565,12 @@ def _contact_keys(h: str) -> list[str]:
     if key.startswith("+"):
         if len(key) < 11:
             return [key]
-        keys = [key, key[-10:], key[1:]]  # Contacts saved bare: 10 digits or all of them
+        keys = [key, key[1:]]  # Contacts saved bare: all digits first
         cc_len = 1 if key[1] == "7" else 2 if key[1:3] in _TWO_DIGIT_CC else 3
         national = key[1 + cc_len:]
         if key[1] not in "01" and not national.startswith("0") and len(national) >= 10:
             keys.append("0" + national)  # Contacts saved with a trunk 0
+        keys.append(key[-10:])  # least specific: last 10 digits
         return list(dict.fromkeys(keys))
     if not _qualified_digits(h):
         e164 = _phone_e164(h)
@@ -1086,6 +1087,8 @@ def _matches_list(
         is_phone = _is_phone_handle(entry) and not _UUID_RE.search(entry)
         numbers = [entry] if is_phone else []
         # Allowlisted phones must match by E.164 below, never by identical text.
+        if is_phone and strict_bare and not _phone_e164(entry):
+            continue  # ambiguous bare entries ("447700900123") show no Contacts
         if not (exact_phone and is_phone) and any(entry.lower() == h.lower() for h in handles):
             return True
         if not is_phone and not exact_phone and not strict_bare:
