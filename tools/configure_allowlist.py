@@ -33,14 +33,27 @@ def validate_entry(value: str) -> str:
     entry = value.strip()
     if not entry or len(entry) > 200 or any(ord(char) < 32 for char in entry):
         raise ValueError("entry must be 1..200 characters with no control characters")
-    digits = re.sub(r"[^0-9]", "", entry)
-    if PHONE_RE.fullmatch(entry) and (
-        len(digits) >= 10 or (entry.lstrip("( ").startswith("+") and len(digits) >= 7)
-    ):
-        return entry
+    if PHONE_RE.fullmatch(entry):
+        if _phone_has_country(entry):
+            return entry
+        raise ValueError(
+            "phone numbers outside the US/Canada need a country code, e.g. +44 7700 900123"
+        )
     if EMAIL_RE.fullmatch(entry) or CHAT_RE.fullmatch(entry):
         return entry
     raise ValueError("entry must be a phone number, email address, or chat identifier")
+
+
+def _phone_has_country(entry: str) -> bool:
+    """Mirror helper._phone_e164: +CC/00CC, or an unambiguous bare NANP number."""
+    digits = re.sub(r"[^0-9]", "", entry)
+    if entry.lstrip("( ").startswith("+"):
+        return len(digits) >= 7
+    if digits.startswith("00"):
+        return len(digits) - 2 >= 7
+    if len(digits) == 10:
+        return digits[0] in "23456789"
+    return len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789"
 
 
 def read_entries(path: Path) -> list[str]:

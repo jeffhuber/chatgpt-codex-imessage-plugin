@@ -611,9 +611,11 @@ class HardenedInstallerTests(unittest.TestCase):
             configure_allowlist.validate_entry("alice@example.com"),
             "alice@example.com",
         )
-        self.assertEqual(configure_allowlist.validate_entry("+298 123456"), "+298 123456")
+        for value in ("+298 123456", "555 123 4567", "1 (555) 123-4567", "0055 11 91234 5678"):
+            self.assertEqual(configure_allowlist.validate_entry(value), value)
         for value in (
             "Alice Example", "bad@address", "chat id", "1234", "x\nroot", "298123456", "+12345",
+            "11 91234 5678", "07700 900123", "0123456789",
         ):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 configure_allowlist.validate_entry(value)
