@@ -1007,7 +1007,10 @@ def _matches_list(
             is_phone = (
                 "@" not in entry
                 and not entry.lower().startswith("chat")
-                and len(_phone_digits(entry)) >= 10
+                and (
+                    len(_phone_digits(entry)) >= 10
+                    or len(_qualified_digits(entry)) >= _MIN_INTL_PHONE_DIGITS
+                )
             )
         if is_phone and exact_phone:
             want = _phone_e164(entry)
@@ -1576,6 +1579,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     if len(digits) >= 10:
         stripped = digits.lstrip("0")
         return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
+    if digits and _PHONE_HANDLE_RE.fullmatch(_clean_phone(q)):
+        return digits  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
     for key, name in contacts.items():

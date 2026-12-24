@@ -556,6 +556,22 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.resolve_chat_filter("chatAB1", contacts), "chatAB1")
         self.assertEqual(helper.resolve_chat_filter("Chatfield", contacts), "7700900123")
 
+    def test_annotated_short_international_blocklist_entry(self) -> None:
+        for entry in ("+298 123456 - Bob", "00298 123456 (Bob)", "+298123456 work"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertTrue(helper.is_blocked("+298123456", "", block), entry)
+            self.assertFalse(helper.is_blocked("298123456@example.com", "", block), entry)
+            self.assertFalse(helper.is_blocked("chat298123456", "", block), entry)
+
+    def test_numeric_query_skips_contact_names(self) -> None:
+        contacts = {"5551234567": "Support 262966"}
+        self.assertEqual(helper.resolve_chat_filter("262966", contacts), "262966")
+        self.assertEqual(helper.resolve_chat_filter("555-123", contacts), "555123")
+        f = helper.resolve_chat_filter("262966", contacts)
+        self.assertTrue(helper.chat_filter_matches("262966(smsfp)", "", f))
+        self.assertFalse(helper.chat_filter_matches("+15551234567", "", f))
+        self.assertEqual(helper.resolve_chat_filter("Support", contacts), "5551234567")
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
