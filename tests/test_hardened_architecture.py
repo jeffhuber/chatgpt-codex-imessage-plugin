@@ -453,7 +453,7 @@ print(module.ALLOWLIST_PATH)
 
     def test_ten_digit_e164_contacts_fall_back_to_bare_key(self) -> None:
         for handle in ("+4532123456", "+6591234567"):
-            self.assertEqual(helper._contact_keys(handle), [handle, handle[1:]])
+            self.assertEqual(helper._contact_keys(handle), [handle, handle[1:], "011" + handle[1:]])
             self.assertEqual(helper.lookup_name(handle, "", {handle[1:]: "Saved bare"}), "Saved bare")
         self.assertEqual(helper._contact_keys("+298123456"), ["+298123456"])
 
@@ -558,10 +558,40 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_contact_visible("5552234567", nanp))
         self.assertEqual(
             helper._contact_keys("+447700900123"),
-            ["+447700900123", "447700900123", "07700900123", "7700900123"],
+            ["+447700900123", "447700900123", "07700900123", "011447700900123", "7700900123"],
         )
         contacts = {"7700900123": "Other", "07700900123": "Ann"}
         self.assertEqual(helper.lookup_name("+447700900123", "", contacts), "Ann")
+
+    def test_short_bare_blocklist_entries_and_other_dialing_prefixes(self) -> None:
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("81234567",))
+        for handle in ("+6581234567", "+65 8123 4567", "006581234567", "81234567"):
+            self.assertFalse(helper.is_read_allowed(handle, "", block), handle)
+        for handle in ("+6581234568", "+16581234567", "81234567@x.com", "chat81234567"):
+            self.assertTrue(helper.is_read_allowed(handle, "", block), handle)
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("81234567",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("+6581234567", "", allow))
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", "07700900123"))
+        self.assertTrue(helper.chat_filter_matches("447700900123", "", "07700900123"))
+        self.assertTrue(helper.chat_filter_matches("7700900123", "", "07700900123"))
+        self.assertFalse(helper.chat_filter_matches("+17700900123", "", "07700900123"))
+        self.assertFalse(helper.chat_filter_matches("+4417700900123", "", "07700900123"))
+        self.assertFalse(helper.chat_filter_matches("+4427700900123", "", "07700900123"))
+        self.assertTrue(helper.chat_filter_matches("+39061234567", "", "061234567"))
+        saved = {
+            "+447700900123": "011 44 7700 900123",
+            "+79123456789": "8 (912) 345-67-89",
+            "+36201234567": "06 20 123 4567",
+        }
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=tuple(saved), blocklist=())
+        other = helper.PrivacyPolicy(mode="allowlist", allowlist=("+17700900123",), blocklist=())
+        for e164, number in saved.items():
+            key = helper._normalize_handle(number)
+            self.assertIn(key, helper._contact_keys(e164), number)
+            self.assertEqual(helper.lookup_name(e164, "", {key: "Ann"}), "Ann", number)
+            self.assertTrue(helper.is_contact_visible(key, policy), number)
+            self.assertFalse(helper.is_contact_visible(key, other), number)
+            self.assertFalse(helper.is_read_allowed(key, "", policy), number)
 
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))

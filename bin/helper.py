@@ -566,10 +566,13 @@ def _contact_keys(h: str) -> list[str]:
         if len(key) < 11:
             return [key]
         keys = [key, key[1:]]  # Contacts saved bare: all digits first
-        cc_len = 1 if key[1] == "7" else 2 if key[1:3] in _TWO_DIGIT_CC else 3
-        national = key[1 + cc_len:]
-        if key[1] not in "01" and not national.startswith("0") and len(national) >= 10:
+        cc, national = _split_cc(key[1:])
+        if cc != "1" and not national.startswith("0") and len(national) >= 10:
             keys.append("0" + national)  # Contacts saved with a trunk 0
+        if cc in _TRUNK_PREFIX:
+            keys.append(_TRUNK_PREFIX[cc] + national)  # "8 912 ..." for +7
+        if cc != "1":
+            keys.append("011" + key[1:])  # Contacts saved with the NANP exit prefix
         keys.append(key[-10:])  # least specific: last 10 digits
         return list(dict.fromkeys(keys))
     if not _qualified_digits(h):
@@ -708,15 +711,22 @@ def _national_matches(h: str, e164: str, *, allow_nanp: bool = False) -> bool:
         return False  # a bare NANP number, never another country's
     if not e164 or e164[0] in "01":
         return False
-    cc_len = 1 if e164[0] == "7" else 2 if e164[:2] in _TWO_DIGIT_CC else 3
-    cc, national = e164[:cc_len], e164[cc_len:]
+    cc, national = _split_cc(e164)
+    if len(e164) < _MIN_INTL_PHONE_DIGITS or len(national) < _MIN_NATIONAL_DIGITS:
+        return False
+    if digits == "011" + e164:
+        return True  # dialed with the NANP exit prefix
+    if cc in _TRUNK_PREFIX and digits == _TRUNK_PREFIX[cc] + national:
+        return True
     if cc not in _KEEP_ZERO_CC:
         digits = digits.lstrip("0")
-    return (
-        len(e164) >= _MIN_INTL_PHONE_DIGITS
-        and len(national) >= _MIN_NATIONAL_DIGITS
-        and digits == national
-    )
+    return digits == national
+
+
+def _split_cc(e164: str) -> tuple[str, str]:
+    """(country code, national number) of E.164 digits; codes are prefix-free."""
+    cc_len = 1 if e164[:1] in ("1", "7") else 2 if e164[:2] in _TWO_DIGIT_CC else 3
+    return e164[:cc_len], e164[cc_len:]
 
 
 def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
@@ -966,6 +976,8 @@ _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
 _KEEP_ZERO_CC = ("39", "378", "379")
+# Trunk prefixes other than 0: Russia/Kazakhstan, Belarus, Lithuania, Hungary.
+_TRUNK_PREFIX = {"7": "8", "375": "8", "370": "8", "36": "06"}
 _TWO_DIGIT_CC = frozenset(
     "20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58"
     " 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98".split()
@@ -1145,6 +1157,14 @@ def _matches_list(
                 wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
                 if any(_national_matches(h, w) for h in handles for w in wants):
                     return True
+        elif not exact_phone and not strict_bare and _PHONE_HANDLE_RE.fullmatch(_clean_phone(entry)):
+            # Short national entries ("81234567") block their +CC handles (fail closed).
+            if any(
+                _national_matches(entry, _phone_e164(h))
+                for h in handles
+                if _qualified_digits(h) and _is_phone_handle(h)
+            ):
+                return True
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
 
@@ -1748,8 +1768,15 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             return any(_has_country_code(h) and _phone_digits(h) == want for h in phones)
         want = _phone_digits(chat_filter)
         numbers = [_phone_e164(h) or _phone_digits(h) for h in phones]
-        if len(want.lstrip("0")) >= _MIN_INTL_PHONE_DIGITS:
-            want = want.lstrip("0")  # a national number with a trunk 0
+        if want.startswith("0") and len(want.lstrip("0")) >= _MIN_INTL_PHONE_DIGITS:
+            # A national number with a trunk 0: only that country's number.
+            return any(
+                _phone_digits(h).lstrip("0") == want.lstrip("0")
+                or _national_matches(
+                    chat_filter, _phone_e164(h) or _phone_digits(h), allow_nanp=True
+                )
+                for h in phones
+            )
         if len(want) < _MIN_INTL_PHONE_DIGITS:
             return any(want in n for n in numbers)  # partial, e.g. an area code
         return any(n.endswith(want) for n in numbers)
