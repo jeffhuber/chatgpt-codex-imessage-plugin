@@ -663,6 +663,16 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("+12345", "", "+12345"))
         self.assertFalse(helper.chat_filter_matches("+4412345", "", "+12345"))
 
+    def test_ten_digit_national_blocklist_entry_blocks_country_number(self) -> None:
+        for entry in ("06 12 34 56 78", "0612345678", "Marie: 06 12 34 56 78"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            for handle in ("+33612345678", "+33 6 12 34 56 78", "0033612345678", "0612345678"):
+                self.assertFalse(helper.is_read_allowed(handle, "", block), (entry, handle))
+            for handle in ("+33612345679", "+3312345678", "0612345678@x.com", "chat0612345678"):
+                self.assertTrue(helper.is_read_allowed(handle, "", block), (entry, handle))
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("06 12 34 56 78",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("+33612345678", "", allow))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))

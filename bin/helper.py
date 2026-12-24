@@ -1166,6 +1166,15 @@ def _matches_list(
                 wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
                 if any(_national_matches(h, w) for h in handles for w in wants):
                     return True
+                # National entries ("06 12 34 56 78") block their +CC handles.
+                if any(
+                    _national_matches(n, _phone_e164(h))
+                    for n in numbers
+                    if not _qualified_digits(n)
+                    for h in handles
+                    if _qualified_digits(h) and _is_phone_handle(h)
+                ):
+                    return True
         elif not exact_phone and not strict_bare and _PHONE_HANDLE_RE.fullmatch(_clean_phone(entry)):
             # Short national entries ("81234567") block their +CC handles (fail closed).
             if any(
