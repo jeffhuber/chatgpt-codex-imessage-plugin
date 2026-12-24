@@ -739,6 +739,25 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("+12125550123(smsfp)(filtered)", "", allow))
         self.assertFalse(helper.is_read_allowed("+12125550123(smsfp)@evil.example", "", allow))
 
+    def test_leading_service_codes_still_block(self) -> None:
+        handles = (
+            "*672125550123",
+            "*67 212-555-0123",
+            "#31#+12125550123",
+            "*31#+1 212 555 0123",
+            "*82*672125550123",
+            "tel:*67+12125550123",
+        )
+        for entry in ("2125550123", "+12125550123"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            for handle in handles:
+                self.assertFalse(helper.is_read_allowed(handle, handle, block), (entry, handle))
+            for handle in ("*672125550124", "#31#+12125550124", "*67@evil.example"):
+                self.assertTrue(helper.is_read_allowed(handle, handle, block), (entry, handle))
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            for handle in handles:
+                self.assertFalse(helper.is_read_allowed(handle, handle, allow), (entry, handle))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))

@@ -1107,6 +1107,15 @@ def _matches_list(
                 handles.append(c)
             if re.search(r"[,;]", c) and re.fullmatch(r"[+0-9().\-/ ,;]+", c):
                 handles += [re.sub(r"[,;]", "", c), re.split(r"[,;]", c)[0].strip()]
+            # Leading service codes ("*67 212...", "#31#+1 212...") still block.
+            todo = [c]
+            while todo:
+                code = todo.pop()
+                for k in (1, 2, 3):
+                    m = re.match(r"[*#][0-9]{%d}#?\s*(?=[+0-9(*#])" % k, code)
+                    if m and code[m.end():] not in handles:
+                        handles.append(code[m.end():])
+                        todo.append(code[m.end():])
     for entry in entries:
         entry = entry.strip()
         if not entry:
