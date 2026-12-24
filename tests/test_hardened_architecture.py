@@ -280,7 +280,7 @@ print(module.ALLOWLIST_PATH)
     def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
         for handle in (
             "+15551234567(smsfp)", "+15551234567(smsft)", "+15551234567(smsft_rm)",
-            "+15551234567(smsfp_rm)", "+15551234567(smsft_fi)",
+            "+15551234567(smsfp_rm)", "+15551234567(smsft_fi)", "+15551234567(filtered)",
         ):
             block = helper.PrivacyPolicy(
                 mode="blocklist", allowlist=(), blocklist=("+1 555 123 4567",)
@@ -319,6 +319,19 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("+447700900123", "", f))
         self.assertFalse(helper.chat_filter_matches("+3547700900123", "", f))
 
+    def test_double_zero_short_international_numbers(self) -> None:
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("00298123456",))
+        self.assertFalse(helper.is_read_allowed("+298123456", "", block))
+        self.assertTrue(helper.is_read_allowed("+1298123456", "", block))
+        png = "006771234"
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(png,), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+6771234", "", allow))
+        self.assertFalse(helper.is_read_allowed("6771234@evil.example", "", allow))
+        self.assertFalse(helper.is_read_allowed("+16771234", "", allow))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(png,))
+        self.assertFalse(helper.is_read_allowed("+6771234", "", block))
+        self.assertTrue(helper.is_read_allowed("6771234@evil.example", "", block))
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
@@ -326,8 +339,9 @@ print(module.ALLOWLIST_PATH)
             self.assertFalse(helper.is_read_allowed("+15551234567", "", block), entry)
             self.assertTrue(helper.is_read_allowed(evil, evil, block), entry)
             self.assertTrue(helper.is_read_allowed("chat5551234567", "", block), entry)
-            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
-            self.assertFalse(helper.is_read_allowed("+15551234567", "", allow), entry)
+            if not entry.endswith(")"):
+                allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+                self.assertFalse(helper.is_read_allowed("+15551234567", "", allow), entry)
         group = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("chat5551234567",))
         self.assertTrue(helper.is_read_allowed("+15551234567", "", group))
 

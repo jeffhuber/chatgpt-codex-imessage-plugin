@@ -876,13 +876,13 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
-_PHONE_SUFFIX_RE = re.compile(r"\(sms[a-z0-9_]*\)$", re.IGNORECASE)
+_PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 _GROUP_ID_RE = re.compile(r"^chat[0-9]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
 
 
 def _clean_phone(s: str) -> str:
-    """Drop `tel:`, chat.db suffixes like `(smsfp)` and Unicode format marks;
+    """Drop `tel:`, trailing tags like `(smsfp)`/`(filtered)` and Unicode format marks;
     map Unicode digits, dashes and spaces to ASCII."""
     out = []
     for ch in unicodedata.normalize("NFKC", s or ""):
@@ -912,11 +912,21 @@ def _is_phone_handle(s: str) -> bool:
     if not value or not _PHONE_HANDLE_RE.fullmatch(value):
         return False
     n = len(re.sub(r"[^0-9]", "", value))
-    return n >= 10 or (_has_country_code(value) and n >= _MIN_INTL_PHONE_DIGITS)
+    return n >= 10 or len(_qualified_digits(value)) >= _MIN_INTL_PHONE_DIGITS
 
 
 def _has_country_code(s: str) -> bool:
     return _clean_phone(s).lstrip("( ").startswith("+")
+
+
+def _qualified_digits(s: str) -> str:
+    """Digits after a `+CC` or `00CC` prefix, or "" when not country-qualified."""
+    digits = _phone_digits(s)
+    if _has_country_code(s):
+        return digits
+    if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
+        return digits[2:]
+    return ""
 
 
 def _phone_e164(s: str) -> str:
@@ -925,11 +935,10 @@ def _phone_e164(s: str) -> str:
     `+CC` and `00CC` are qualified; bare numbers count only as unambiguous
     NANP (`NXX NXX XXXX` or `1 NXX NXX XXXX`).
     """
+    qualified = _qualified_digits(s)
+    if qualified:
+        return qualified
     digits = _phone_digits(s)
-    if _has_country_code(s):
-        return digits
-    if digits.startswith("00"):
-        return digits[2:]
     if len(digits) == 10 and digits[0] in "23456789":
         return "1" + digits
     if len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789":
@@ -979,7 +988,7 @@ def _matches_list(
 
 def _last10(s: str) -> str:
     """Last 10 digits; shorter international numbers keep all their digits."""
-    return _phone_digits(s)[-10:]
+    return (_qualified_digits(s) or _phone_digits(s))[-10:]
 
 
 def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
