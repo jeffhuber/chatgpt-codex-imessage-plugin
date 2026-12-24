@@ -375,7 +375,7 @@ Computes reply-time statistics over the specified window.
 }
 ```
 
-Searches Contacts.app by name. Returns up to 25 matches. Each match contains either `phone_last10` (last 10 digits of phone number) or `email` (email address), depending on the contact's identifier. Useful for disambiguating before `chat_history` or `send`.
+Searches Contacts.app by name. Returns up to 25 matches. Each match contains either `phone_last10` (last 10 digits of phone number) or `email` (email address), depending on the contact's identifier. Numbers saved in Contacts with a country code also include `phone`, the full number as `+<E.164 digits>`. Useful for disambiguating before `chat_history` or `send`.
 
 ---
 

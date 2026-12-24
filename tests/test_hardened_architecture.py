@@ -478,6 +478,20 @@ print(module.ALLOWLIST_PATH)
         block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+15551234567",))
         self.assertNotIn(uk, helper.filter_contacts(contacts, block))
 
+    def test_contacts_lookup_keeps_last10_field(self) -> None:
+        contacts = {"+447700900123": "Ann UK", "+298123456": "Ann FO", "4155551234": "Ann US"}
+        policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
+        with mock.patch.object(helper, "bridge_role", return_value="assistant"):
+            result = helper.action_contacts_lookup({"name": "ann"}, None, contacts, policy)
+        self.assertEqual(
+            result["matches"],
+            [
+                {"name": "Ann UK", "phone_last10": "7700900123", "phone": "+447700900123"},
+                {"name": "Ann FO", "phone_last10": "298123456", "phone": "+298123456"},
+                {"name": "Ann US", "phone_last10": "4155551234"},
+            ],
+        )
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):

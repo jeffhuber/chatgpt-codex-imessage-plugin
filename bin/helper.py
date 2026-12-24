@@ -1807,7 +1807,10 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
             if "@" in handle:
                 matches.append({"name": full_name, "email": handle})
             else:
-                matches.append({"name": full_name, "phone_last10": handle})
+                match = {"name": full_name, "phone_last10": handle.lstrip("+")[-10:]}
+                if handle.startswith("+"):
+                    match["phone"] = handle  # saved with a country code
+                matches.append(match)
     return {"query": name, "match_count": len(matches), "matches": matches[:25]}
 
 
