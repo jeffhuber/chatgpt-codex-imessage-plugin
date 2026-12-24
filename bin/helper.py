@@ -923,7 +923,7 @@ def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
     value = _PHONE_SUFFIX_RE.sub("", value).strip()
     trunk = None if keep_trunk else re.search(r"\(\s*0\s*\)", value)
     cc = trunk and re.fullmatch(
-        r"\(?\s*(?:\+|00)\s*([2-9][0-9]{0,2})\s*\)?[\s.-]*", value[: trunk.start()]
+        r"\(?\s*(?:\+|00)\s*([2-9][0-9]{0,2})\s*\)?[\s./-]*", value[: trunk.start()]
     )
     if cc:
         # "+44 (0)20 ..." drops the trunk zero; "+39 (0)6 ..." keeps it.
