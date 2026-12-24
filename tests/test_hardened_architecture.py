@@ -468,6 +468,18 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper._phone_e164("1 212 212 3456"), "12122123456")
         self.assertEqual(configure_allowlist.validate_entry("212 212 3456"), "212 212 3456")
 
+    def test_national_trunk_handle_finds_unique_country_coded_contact(self) -> None:
+        contacts = {"+447700900123": "Alice"}
+        self.assertEqual(helper.lookup_name("07700900123", "", contacts), "Alice")
+        self.assertEqual(helper._resolve_contact_name("07700 900123", contacts), "Alice")
+        both = {"+447700900123": "Alice", "+337700900123": "Bob"}
+        self.assertEqual(helper.lookup_name("07700900123", "", both), "")
+        self.assertEqual(helper.lookup_name("0123", "", {"+44123": "X"}), "")
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+447700900123",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("07700900123", "", allow))
+
     def test_bare_international_handle_finds_country_coded_contact(self) -> None:
         self.assertEqual(
             helper._contact_keys("447700900123"), ["+447700900123", "7700900123"]
@@ -542,6 +554,9 @@ print(module.ALLOWLIST_PATH)
             "bob@work.example,+1 555 223 4567",
             "Chatfield: +1 555 223 4567",
             "Bob: +1 555 223 4567x123",
+            "Bob5552234567",
+            "5552234567Bob",
+            "Bob+15552234567",
             "Bob: +1 555 223 4567 ext123",
             "Bob: +1 555 223 4567 ext. 9",
             "+1 555 223 4567 x12 (Bob)",

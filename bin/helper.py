@@ -665,6 +665,24 @@ def load_contacts() -> dict[str, str]:
     return handle_to_name
 
 
+def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
+    """Display name for a national handle with a trunk 0 ("07700 900123"):
+    the one name among country-coded Contacts numbers ending in its digits.
+    Display only; never used for authorization."""
+    digits = _phone_digits(h)
+    if not digits.startswith("0") or _has_country_code(h) or "@" in h:
+        return ""
+    national = digits.lstrip("0")
+    if len(national) < _MIN_INTL_PHONE_DIGITS:
+        return ""
+    names = {
+        name
+        for key, name in contacts.items()
+        if key.startswith("+") and len(key) - 1 > len(national) and key.endswith(national)
+    }
+    return names.pop() if len(names) == 1 else ""
+
+
 def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
     """Resolve the display name for a 1:1 chat or a message sender.
 
@@ -676,6 +694,10 @@ def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
             n = contacts.get(key)
             if n:
                 return n
+    for candidate in (chat_id, sender):
+        n = _national_contact_name(candidate or "", contacts)
+        if n:
+            return n
     return ""
 
 
@@ -1039,6 +1061,9 @@ def _matches_list(
                     if len(_phone_digits(m.group(1))) >= 10
                     or len(_qualified_digits(m.group(1))) >= _MIN_INTL_PHONE_DIGITS
                 ]
+                if not numbers and not re.fullmatch(r"[0-9a-f-]+", entry, re.I):
+                    # Letter-attached numbers ("Bob2125550123"); not hex IDs.
+                    numbers = re.findall(r"(?:\+|00)[0-9]{7,15}|[0-9]{10,15}", text)
                 is_phone = bool(numbers)
         if is_phone and exact_phone:
             want = _phone_e164(entry)
@@ -2055,7 +2080,10 @@ def _resolve_contact_name(to: str, contacts: dict[str, str]) -> str:
     them up, but because the Contacts-side loader keys on normalized
     phone numbers and emails only.
     """
-    return next((contacts[k] for k in _contact_keys(to) if k in contacts), "")
+    return next(
+        (contacts[k] for k in _contact_keys(to) if k in contacts),
+        _national_contact_name(to, contacts),
+    )
 
 
 def action_send_preview(params, conn, contacts, privacy_policy):
