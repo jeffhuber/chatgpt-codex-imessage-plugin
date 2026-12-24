@@ -545,7 +545,11 @@ def _normalize_handle(h: str) -> str:
     if "@" in s:
         return s.lower()
     digits = re.sub(r"[^0-9]", "", s)
-    return digits[-10:] if len(digits) >= 10 else ""
+    if len(digits) >= 10:
+        return digits[-10:]
+    if s.lstrip("( ").startswith("+") and len(digits) >= _MIN_INTL_PHONE_DIGITS:
+        return "+" + digits
+    return ""
 
 
 def load_contacts() -> dict[str, str]:
@@ -602,9 +606,9 @@ def load_contacts() -> dict[str, str]:
                 for owner, num in cur.fetchall():
                     if owner not in records or not num:
                         continue
-                    digits = re.sub(r"[^0-9]", "", num)
-                    if len(digits) >= 10:
-                        if handle_to_name.setdefault(digits[-10:], records[owner]) \
+                    key = _normalize_handle(num)
+                    if key:
+                        if handle_to_name.setdefault(key, records[owner]) \
                                 is records[owner]:
                             total_phones += 1
             except sqlite3.Error as e:
@@ -899,7 +903,10 @@ def _clean_phone(s: str) -> str:
     value = "".join(out).strip()
     if value[:4].lower() == "tel:":
         value = value[4:].strip()
-    return _PHONE_SUFFIX_RE.sub("", value).strip()
+    value = _PHONE_SUFFIX_RE.sub("", value).strip()
+    if value.lstrip("( ").startswith(("+", "00")):
+        value = re.sub(r"\(\s*0\s*\)", "", value)  # "+44 (0)20 ..." trunk zero
+    return value
 
 
 def _phone_digits(s: str) -> str:
@@ -1515,7 +1522,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         return "+" + digits[2:]
     if len(digits) >= 10:
         stripped = digits.lstrip("0")
-        return stripped if len(stripped) >= 10 else digits
+        return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
     # Treat as a contact-name query.
     ql = q.lower()
     for key, name in contacts.items():
@@ -1529,7 +1536,9 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     handles = [h for h in (chat_id or "", sender or "") if h]
     if "@" in chat_filter or _GROUP_ID_RE.fullmatch(chat_filter):
         return any(h.lower() == chat_filter.lower() for h in handles)
-    if _is_phone_handle(chat_filter):
+    if _is_phone_handle(chat_filter) or (
+        chat_filter.isdigit() and len(chat_filter) >= _MIN_INTL_PHONE_DIGITS
+    ):
         phones = [h for h in handles if _is_phone_handle(h)]
         if _has_country_code(chat_filter):
             want = _phone_e164(chat_filter)
