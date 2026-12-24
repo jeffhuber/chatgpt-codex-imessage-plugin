@@ -975,10 +975,13 @@ def _matches_list(
                 and not entry.lower().startswith("chat")
                 and len(_phone_digits(entry)) >= 10
             )
-        if is_phone:
-            norm = _phone_e164 if exact_phone else _last10
-            want = norm(entry)
-            if want and any(_is_phone_handle(h) and norm(h) == want for h in handles):
+        if is_phone and exact_phone:
+            want = _phone_e164(entry)
+            if want and any(_is_phone_handle(h) and _phone_e164(h) == want for h in handles):
+                return True
+        elif is_phone:
+            keys = _last10_keys(entry)
+            if any(_is_phone_handle(h) and keys & _last10_keys(h) for h in handles):
                 return True
         elif any(entry.lower() == h.lower() for h in handles):
             # Emails, group chat IDs, and anything else: exact, case-insensitive.
@@ -986,9 +989,13 @@ def _matches_list(
     return False
 
 
-def _last10(s: str) -> str:
-    """Last 10 digits; shorter international numbers keep all their digits."""
-    return (_qualified_digits(s) or _phone_digits(s))[-10:]
+def _last10_keys(s: str) -> set[str]:
+    """Last-10-digit keys: raw (as Contacts keys are built), without a `00`/`+`
+    prefix, and without leading zeros, so blocklists fail closed."""
+    digits = _phone_digits(s)
+    keys = {digits[-10:], (_qualified_digits(s) or digits)[-10:], digits.lstrip("0")[-10:]}
+    keys.discard("")
+    return keys
 
 
 def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:

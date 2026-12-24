@@ -332,6 +332,12 @@ print(module.ALLOWLIST_PATH)
         self.assertFalse(helper.is_read_allowed("+6771234", "", block))
         self.assertTrue(helper.is_read_allowed("6771234@evil.example", "", block))
 
+    def test_double_zero_blocklist_hides_contacts(self) -> None:
+        contacts = {"0298123456": "Faroe Friend", "5551234567": "Bob"}
+        for entry in ("00298123456", "+298 123456"):
+            block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertEqual(helper.filter_contacts(contacts, block), {"5551234567": "Bob"}, entry)
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
