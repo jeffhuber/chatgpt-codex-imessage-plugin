@@ -409,7 +409,7 @@ print(module.ALLOWLIST_PATH)
 
     def test_contact_keys_drop_trunk_zero(self) -> None:
         key = helper._normalize_handle("+33 (0)6 12 34 56 78")
-        self.assertEqual(key, "3612345678")
+        self.assertEqual(key, "+33612345678")
         contacts = {key: "Claire"}
         allow = helper.PrivacyPolicy(
             mode="allowlist", allowlist=("+33 (0)6 12 34 56 78",), blocklist=()
@@ -458,6 +458,25 @@ print(module.ALLOWLIST_PATH)
             self.assertTrue(helper.chat_filter_matches(handle, handle, f), handle)
         self.assertFalse(helper.chat_filter_matches("262966@example.com", "", f))
         self.assertFalse(helper.chat_filter_matches("chat262966", "", f))
+
+    def test_country_coded_contacts_match_allowlist_by_e164(self) -> None:
+        uk = helper._normalize_handle("+44 555 123 4567")
+        us = helper._normalize_handle("+1 (555) 765-4321")
+        self.assertEqual((uk, us), ("+445551234567", "+15557654321"))
+        contacts = {uk: "UK Friend", us: "US Friend", "5551234567": "Bare Bob"}
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+15551234567", "555-765-4321"), blocklist=()
+        )
+        self.assertEqual(
+            helper.filter_contacts(contacts, allow),
+            {us: "US Friend", "5551234567": "Bare Bob"},
+        )
+        self.assertEqual(helper.lookup_name("+445551234567", "", contacts), "UK Friend")
+        self.assertEqual(helper.lookup_name("+15551234567", "", contacts), "Bare Bob")
+        self.assertEqual(helper.lookup_name("+15557654321", "", contacts), "US Friend")
+        self.assertEqual(helper._resolve_contact_name("+15557654321", contacts), "US Friend")
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+15551234567",))
+        self.assertNotIn(uk, helper.filter_contacts(contacts, block))
 
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"

@@ -536,7 +536,8 @@ _ADDRESSBOOK_PATTERNS = (
 def _normalize_handle(h: str) -> str:
     """Produce the contacts-dict key for a handle string.
 
-    Emails normalize to lowercase. Phones normalize to their last 10 digits.
+    Emails normalize to lowercase. Phones with a `+`/`00` country code
+    normalize to `+<E.164 digits>`, others to their last 10 digits.
     Anything shorter (short-codes) or unrecognized returns ''.
     """
     if not h:
@@ -546,9 +547,18 @@ def _normalize_handle(h: str) -> str:
         return s.lower()
     digits = _phone_digits(s)
     qualified = _qualified_digits(s)
-    if _MIN_INTL_PHONE_DIGITS <= len(qualified) < 10:
+    if len(qualified) >= _MIN_INTL_PHONE_DIGITS:
         return "+" + qualified
     return digits[-10:] if len(digits) >= 10 else ""
+
+
+def _contact_keys(h: str) -> list[str]:
+    """Contacts keys to try for a handle: its full key, then its last 10 digits
+    (Contacts numbers saved without a country code)."""
+    key = _normalize_handle(h)
+    if key.startswith("+") and len(key) > 11:
+        return [key, key[-10:]]
+    return [key] if key else []
 
 
 def load_contacts() -> dict[str, str]:
@@ -653,8 +663,7 @@ def lookup_name(chat_id: str, sender: str, contacts: dict[str, str]) -> str:
     canonical iMessage handle (phone or email).
     """
     for candidate in (chat_id, sender):
-        key = _normalize_handle(candidate or "")
-        if key:
+        for key in _contact_keys(candidate or ""):
             n = contacts.get(key)
             if n:
                 return n
@@ -1024,13 +1033,16 @@ def _last10_keys(s: str, *, both_readings: bool, is_entry: bool = False) -> set[
 
 
 def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
-    """Contacts phone keys are only the last 10 digits (country unknown), so
-    they match phone entries by last 10 digits. Message read access is still
+    """Contacts keys saved with a country code match allowlists by E.164; bare
+    last-10-digit keys (country unknown) match phone entries by last 10 digits. Message read access is still
     decided by `is_read_allowed`."""
     resolved = _coerce_policy(policy)
     if _matches_list(handle, handle, resolved.blocklist, exact_phone=False):
         return False
     if resolved.mode == "allowlist":
+        if _has_country_code(handle):
+            # Numbers saved with a country code must match by full E.164.
+            return _matches_list(handle, handle, resolved.allowlist)
         return _matches_list(
             handle, handle, resolved.allowlist, exact_phone=False, strict_bare=True
         )
@@ -1978,8 +1990,7 @@ def _resolve_contact_name(to: str, contacts: dict[str, str]) -> str:
     them up, but because the Contacts-side loader keys on normalized
     phone numbers and emails only.
     """
-    key = _normalize_handle(to)
-    return contacts.get(key, "") if key else ""
+    return next((contacts[k] for k in _contact_keys(to) if k in contacts), "")
 
 
 def action_send_preview(params, conn, contacts, privacy_policy):
