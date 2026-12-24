@@ -52,8 +52,13 @@ def _phone_has_country(entry: str) -> bool:
     if digits.startswith("00"):
         return len(digits) - 2 >= 7
     if len(digits) == 10:
-        return digits[0] in "23456789"
-    return len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789"
+        return digits[0] in "23456789" and digits[3] in "23456789"
+    return (
+        len(digits) == 11
+        and digits[0] == "1"
+        and digits[1] in "23456789"
+        and digits[4] in "23456789"
+    )
 
 
 def read_entries(path: Path) -> list[str]:

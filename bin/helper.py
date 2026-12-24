@@ -969,9 +969,9 @@ def _phone_e164(s: str) -> str:
     if qualified:
         return qualified
     digits = _phone_digits(s)
-    if len(digits) == 10 and digits[0] in "23456789":
+    if len(digits) == 10 and digits[0] in "23456789" and digits[3] in "23456789":
         return "1" + digits
-    if len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789":
+    if len(digits) == 11 and digits[0] == "1" and digits[1] in "23456789" and digits[4] in "23456789":
         return digits
     return ""
 

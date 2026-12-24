@@ -144,13 +144,13 @@ print(module.ALLOWLIST_PATH)
 
     def test_phone_entries_do_not_match_email_handles(self) -> None:
         policy = helper.PrivacyPolicy(
-            mode="allowlist", allowlist=("+15551234567",), blocklist=()
+            mode="allowlist", allowlist=("+15552234567",), blocklist=()
         )
-        evil = "5551234567@evil.example"
+        evil = "5552234567@evil.example"
         self.assertFalse(helper.is_read_allowed(evil, evil, policy))
-        self.assertFalse(helper.is_read_allowed("chat5551234567", evil, policy))
-        self.assertTrue(helper.is_read_allowed("+15551234567", "+15551234567", policy))
-        self.assertTrue(helper.is_read_allowed("5551234567", "", policy))
+        self.assertFalse(helper.is_read_allowed("chat5552234567", evil, policy))
+        self.assertTrue(helper.is_read_allowed("+15552234567", "+15552234567", policy))
+        self.assertTrue(helper.is_read_allowed("5552234567", "", policy))
 
     def test_email_entries_with_digits_do_not_match_phone_handles(self) -> None:
         policy = helper.PrivacyPolicy(
@@ -162,13 +162,13 @@ print(module.ALLOWLIST_PATH)
         )
 
     def test_phone_entries_do_not_match_foreign_numbers_sharing_last10(self) -> None:
-        for entry in ("+15551234567", "5551234567", "1 (555) 123-4567"):
+        for entry in ("+15552234567", "5552234567", "1 (555) 223-4567"):
             policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
             self.assertFalse(
-                helper.is_read_allowed("+445551234567", "+445551234567", policy), entry
+                helper.is_read_allowed("+445552234567", "+445552234567", policy), entry
             )
             self.assertTrue(
-                helper.is_read_allowed("+15551234567", "+15551234567", policy), entry
+                helper.is_read_allowed("+15552234567", "+15552234567", policy), entry
             )
         uk = helper.PrivacyPolicy(mode="allowlist", allowlist=("+447700900123",), blocklist=())
         self.assertTrue(helper.is_read_allowed("+447700900123", "", uk))
@@ -250,22 +250,22 @@ print(module.ALLOWLIST_PATH)
 
     def test_unicode_and_tel_formatted_phone_entries_match(self) -> None:
         entries = (
-            "+1\u00a0555\u00a0123\u00a04567",
-            "\u202d+1 555 123 4567\u202c",
-            "+1\u2011555\u2011123\u20114567",
-            "+1 555\u2013123\u20134567",
-            "555/123-4567",
-            "tel:+15551234567",
-            "\uff0b\uff11\uff15\uff15\uff15\uff11\uff12\uff13\uff14\uff15\uff16\uff17",
+            "+1\u00a0555\u00a0223\u00a04567",
+            "\u202d+1 555 223 4567\u202c",
+            "+1\u2011555\u2011223\u20114567",
+            "+1 555\u2013223\u20134567",
+            "555/223-4567",
+            "tel:+15552234567",
+            "\uff0b\uff11\uff15\uff15\uff15\uff12\uff12\uff13\uff14\uff15\uff16\uff17",
         )
-        evil = "5551234567@evil.example"
+        evil = "5552234567@evil.example"
         for entry in entries:
             block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
-            self.assertFalse(helper.is_read_allowed("+15551234567", "", block), repr(entry))
+            self.assertFalse(helper.is_read_allowed("+15552234567", "", block), repr(entry))
             self.assertTrue(helper.is_read_allowed(evil, evil, block), repr(entry))
             allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
-            self.assertTrue(helper.is_read_allowed("+15551234567", "", allow), repr(entry))
-            self.assertFalse(helper.is_read_allowed("+445551234567", "", allow), repr(entry))
+            self.assertTrue(helper.is_read_allowed("+15552234567", "", allow), repr(entry))
+            self.assertFalse(helper.is_read_allowed("+445552234567", "", allow), repr(entry))
             self.assertFalse(helper.is_read_allowed(evil, evil, allow), repr(entry))
 
     def test_unicode_minus_keeps_country_code(self) -> None:
@@ -308,8 +308,8 @@ print(module.ALLOWLIST_PATH)
             br = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
             self.assertTrue(helper.is_read_allowed("+5511912345678", "", br), entry)
             self.assertFalse(helper.is_read_allowed("+11912345678", "", br), entry)
-        nanp = helper.PrivacyPolicy(mode="allowlist", allowlist=("1 555 123 4567",), blocklist=())
-        self.assertTrue(helper.is_read_allowed("+15551234567", "", nanp))
+        nanp = helper.PrivacyPolicy(mode="allowlist", allowlist=("1 555 223 4567",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+15552234567", "", nanp))
 
     def test_double_zero_queries_keep_country_code(self) -> None:
         f = helper.resolve_chat_filter("001234567890", {})
@@ -457,6 +457,17 @@ print(module.ALLOWLIST_PATH)
             self.assertEqual(helper.lookup_name(handle, "", {handle[1:]: "Saved bare"}), "Saved bare")
         self.assertEqual(helper._contact_keys("+298123456"), ["+298123456"])
 
+    def test_bare_nanp_needs_valid_exchange_digit(self) -> None:
+        for entry in ("2120123456", "212 112 3456", "1 212 012 3456"):
+            self.assertEqual(helper._phone_e164(entry), "", entry)
+            allow = helper.PrivacyPolicy(mode="allowlist", allowlist=(entry,), blocklist=())
+            self.assertFalse(helper.is_read_allowed("+1" + entry.replace(" ", "")[-10:], "", allow), entry)
+            with self.assertRaises(ValueError):
+                configure_allowlist.validate_entry(entry)
+        self.assertEqual(helper._phone_e164("212 212 3456"), "12122123456")
+        self.assertEqual(helper._phone_e164("1 212 212 3456"), "12122123456")
+        self.assertEqual(configure_allowlist.validate_entry("212 212 3456"), "212 212 3456")
+
     def test_bare_ambiguous_allowlist_entries_never_match_by_text(self) -> None:
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("11912345678",), blocklist=())
         self.assertFalse(helper.is_read_allowed("11912345678", "11912345678", allow))
@@ -528,10 +539,10 @@ print(module.ALLOWLIST_PATH)
 
     def test_contacts_lookup_dedupes_plus_one_duplicates(self) -> None:
         contacts = {
-            "5551234567": "Bob",
-            "+15551234567": "Bob",
-            "+445551234567": "Bob UK",
-            "+335551234567": "Bob",
+            "5552234567": "Bob",
+            "+15552234567": "Bob",
+            "+445552234567": "Bob UK",
+            "+335552234567": "Bob",
         }
         policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
         with mock.patch.object(helper, "bridge_role", return_value="assistant"):
@@ -539,9 +550,9 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(
             result["matches"],
             [
-                {"name": "Bob", "phone_last10": "5551234567", "phone": "+15551234567"},
-                {"name": "Bob UK", "phone_last10": "5551234567", "phone": "+445551234567"},
-                {"name": "Bob", "phone_last10": "5551234567", "phone": "+335551234567"},
+                {"name": "Bob", "phone_last10": "5552234567", "phone": "+15552234567"},
+                {"name": "Bob UK", "phone_last10": "5552234567", "phone": "+445552234567"},
+                {"name": "Bob", "phone_last10": "5552234567", "phone": "+335552234567"},
             ],
         )
         self.assertEqual(result["match_count"], 3)
@@ -885,7 +896,7 @@ class HardenedInstallerTests(unittest.TestCase):
             configure_allowlist.validate_entry("alice@example.com"),
             "alice@example.com",
         )
-        for value in ("+298 123456", "555 123 4567", "1 (555) 123-4567", "0055 11 91234 5678"):
+        for value in ("+298 123456", "555 223 4567", "1 (555) 223-4567", "0055 11 91234 5678"):
             self.assertEqual(configure_allowlist.validate_entry(value), value)
         for value in (
             "Alice Example", "bad@address", "chat id", "1234", "x\nroot", "298123456", "+12345",
