@@ -1831,7 +1831,8 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
             else:
                 last10 = handle.lstrip("+")[-10:]
                 # Merge only one number saved both with and without +1.
-                number = "+" + (_phone_e164(handle) or handle.lstrip("+"))
+                e164 = _phone_e164(handle)
+                number = "+" + e164 if e164 else handle
                 match = seen.get((full_name, number))
                 if match is None:
                     match = seen[(full_name, number)] = {"name": full_name, "phone_last10": last10}

@@ -468,6 +468,19 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper._phone_e164("1 212 212 3456"), "12122123456")
         self.assertEqual(configure_allowlist.validate_entry("212 212 3456"), "212 212 3456")
 
+    def test_contacts_lookup_keeps_non_nanp_bare_key_separate(self) -> None:
+        contacts = {"2120123456": "Karim", "+2120123456": "Karim"}
+        policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
+        with mock.patch.object(helper, "bridge_role", return_value="assistant"):
+            result = helper.action_contacts_lookup({"name": "karim"}, None, contacts, policy)
+        self.assertEqual(
+            result["matches"],
+            [
+                {"name": "Karim", "phone_last10": "2120123456"},
+                {"name": "Karim", "phone_last10": "2120123456", "phone": "+2120123456"},
+            ],
+        )
+
     def test_bare_ambiguous_allowlist_entries_never_match_by_text(self) -> None:
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("11912345678",), blocklist=())
         self.assertFalse(helper.is_read_allowed("11912345678", "11912345678", allow))
