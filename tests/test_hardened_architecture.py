@@ -464,7 +464,10 @@ print(module.ALLOWLIST_PATH)
                 [handle, handle[1:], "0" + handle[3:], handle[3:], "011" + handle[1:]],
             )
             self.assertEqual(helper.lookup_name(handle, "", {handle[1:]: "Saved bare"}), "Saved bare")
-        self.assertEqual(helper._contact_keys("+298123456"), ["+298123456"])
+        self.assertEqual(
+            helper._contact_keys("+298123456"),
+            ["+298123456", "298123456", "0123456", "123456", "011298123456"],
+        )
 
     def test_bare_nanp_needs_valid_exchange_digit(self) -> None:
         for entry in ("2120123456", "212 112 3456", "1 212 012 3456"):
@@ -692,6 +695,21 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+6581234567",), blocklist=())
         self.assertFalse(helper.is_contact_visible("81234567", allow))
         self.assertFalse(helper.is_read_allowed("81234567", "", allow))
+
+    def test_short_contacts_keys_for_short_numbers_and_name_filters(self) -> None:
+        self.assertIn("212345", helper._contact_keys("+298212345"))
+        self.assertNotIn("8212345", helper._contact_keys("+298212345"))
+        self.assertEqual(helper.lookup_name("+298212345", "", {"212345": "Ole"}), "Ole")
+        self.assertEqual(helper._contact_keys("+1234567"), ["+1234567"])
+        contacts = {"81234567": "Wei Tan", "+6581234567": "Wei Tan", "812345": "Ole"}
+        self.assertEqual(helper.resolve_chat_filter("Wei", contacts), "+6581234567")
+        self.assertEqual(helper.resolve_chat_filter("Ole", contacts), "Ole")
+        f = helper.resolve_chat_filter("Ole", contacts)
+        self.assertFalse(helper.chat_filter_matches("+44812345999", "", f))
+        self.assertEqual(
+            helper.resolve_chat_filter("Tan", {"81234567": "Ann Tan", "+15552234567": "Bo Tan"}),
+            "+15552234567",
+        )
 
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))

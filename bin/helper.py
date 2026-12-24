@@ -568,10 +568,10 @@ def _contact_keys(h: str) -> list[str]:
     if not key or "@" in key:
         return [key] if key else []
     if key.startswith("+"):
-        if len(key) < 11:
+        cc, national = _split_cc(key[1:])
+        if cc == "1" and len(key) < 11:
             return [key]
         keys = [key, key[1:]]  # Contacts saved bare: all digits first
-        cc, national = _split_cc(key[1:])
         if cc != "1" and not national.startswith("0") and len(national) >= _MIN_NATIONAL_DIGITS:
             keys.append("0" + national)  # Contacts saved with a trunk 0
         if cc != "1" and len(national) >= _MIN_NATIONAL_DIGITS and len(national) != 10:
@@ -580,7 +580,8 @@ def _contact_keys(h: str) -> list[str]:
             keys.append(_TRUNK_PREFIX[cc] + national)  # "8 912 ..." for +7
         if cc != "1":
             keys.append("011" + key[1:])  # Contacts saved with the NANP exit prefix
-        keys.append(key[-10:])  # least specific: last 10 digits
+        if len(key) >= 11:
+            keys.append(key[-10:])  # least specific: last 10 digits
         return list(dict.fromkeys(keys))
     if not _qualified_digits(h):
         e164 = _phone_e164(h)
@@ -1736,6 +1737,11 @@ def filter_contacts(
 # ---------------------------------------------------------------------------
 # Chat resolution: "Alex Example" | phone | email -> chat_identifier substring
 # ---------------------------------------------------------------------------
+def _short_bare_key(key: str) -> bool:
+    """A Contacts key under 10 digits with no country: names only, never a filter."""
+    return key.isdigit() and len(key) < 10
+
+
 def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
@@ -1751,6 +1757,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         # "Chatfield" may be a whole word of a contact name; otherwise it's a group ID.
         if q.isalpha() and not re.fullmatch(r"chat[0-9a-f]+", q, re.IGNORECASE):
             for key, name in contacts.items():
+                if _short_bare_key(key):
+                    continue
                 if q.lower() in re.findall(r"[a-z]+", name.lower()):
                     return key
         return q
@@ -1768,7 +1776,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     # Treat as a contact-name query.
     ql = q.lower()
     for key, name in contacts.items():
-        if ql in name.lower():
+        if ql in name.lower() and not _short_bare_key(key):
             return key
     # No match — fall through to raw substring match, which usually fails.
     return q
