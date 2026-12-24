@@ -496,7 +496,15 @@ print(module.ALLOWLIST_PATH)
 
     def test_blocklist_blocks_handles_with_dialing_pauses(self) -> None:
         p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+12125550123",))
-        for handle in ("+1,2125550123", "+1;2125550123", "+1 212,555,0123", "2125550123;", "2125550123,,123"):
+        for handle in (
+            "+1,2125550123",
+            "+1;2125550123",
+            "+1 212,555,0123",
+            "2125550123;",
+            "2125550123,,123",
+            "tel:+1,2125550123",
+            "tel:2125550123;123",
+        ):
             self.assertFalse(helper.is_read_allowed(handle, "", p), handle)
         for handle in ("+1,2125550124", "2125550123@x.com", "chat2125550123"):
             self.assertTrue(helper.is_read_allowed(handle, "", p), handle)
@@ -515,7 +523,8 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("81234567", "", "+6581234567"))
         self.assertTrue(helper.chat_filter_matches("081234567", "", "+6581234567"))
         self.assertTrue(helper.chat_filter_matches("061234567", "", "+39061234567"))
-        self.assertFalse(helper.chat_filter_matches("4155552671", "", "+444155552671"))
+        self.assertTrue(helper.chat_filter_matches("4155552671", "", "+444155552671"))
+        self.assertFalse(helper._national_matches("4155552671", "444155552671"))
         us = {"+15551234567": "Bob"}
         for handle in ("0551234567", "chat0551234567", "chat05551234567", "05551234567@x.com"):
             self.assertEqual(helper._national_contact_name(handle, us), "", handle)
@@ -529,8 +538,15 @@ print(module.ALLOWLIST_PATH)
 
     def test_contact_query_finds_bare_international_handle(self) -> None:
         self.assertTrue(helper.chat_filter_matches("447700900123", "", "+447700900123"))
-        # 659 223 4567 is a valid US number (+16592234567), never +65 9223 4567.
+        # Bare US-shaped handles still read as +1 for exact matching...
         self.assertFalse(helper.chat_filter_matches("6592234567", "", "+6592234567"))
+        # ...but a +CC lookup also finds their national form (lookup only).
+        self.assertTrue(helper.chat_filter_matches("2079460958", "", "+442079460958"))
+        self.assertTrue(helper.chat_filter_matches("02079460958", "", "+442079460958"))
+        self.assertFalse(helper.chat_filter_matches("2079460959", "", "+442079460958"))
+        self.assertEqual(helper._national_contact_name("2079460958", {"+442079460958": "Ann"}), "")
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+442079460958",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("2079460958", "", allow))
         self.assertTrue(helper.chat_filter_matches("+6592234567", "", "+6592234567"))
         # 659 123 4567 can't be a US number (exchange starts with 1), so it is +65.
         self.assertTrue(helper.chat_filter_matches("6591234567", "", "+6591234567"))

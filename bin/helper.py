@@ -686,14 +686,14 @@ def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
     return names.pop() if len(names) == 1 else ""
 
 
-def _national_matches(h: str, e164: str) -> bool:
+def _national_matches(h: str, e164: str, *, allow_nanp: bool = False) -> bool:
     """Whether bare phone handle `h` is the national form of `e164` digits under
     one non-NANP country code: "07700900123" or "7700900123" for "447700900123";
     the leading 0 stays significant for +39/+378/+379 ("061234567")."""
     if _qualified_digits(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
         return False
     digits = _phone_digits(h)
-    if not digits.startswith("0") and _phone_e164(h):
+    if not allow_nanp and not digits.startswith("0") and _phone_e164(h):
         return False  # a bare NANP number, never another country's
     if not e164 or e164[0] in "01":
         return False
@@ -1062,8 +1062,9 @@ def _matches_list(
     if not exact_phone and not strict_bare:
         # Dialing pauses ("+1,2125550123", "2125550123;123") still block (fail closed).
         for h in list(handles):
-            if re.search(r"[,;]", h) and re.fullmatch(r"[+0-9().\-/ ,;]+", h):
-                handles += [re.sub(r"[,;]", "", h), re.split(r"[,;]", h)[0].strip()]
+            c = _clean_phone(h)
+            if re.search(r"[,;]", c) and re.fullmatch(r"[+0-9().\-/ ,;]+", c):
+                handles += [re.sub(r"[,;]", "", c), re.split(r"[,;]", c)[0].strip()]
     for entry in entries:
         entry = entry.strip()
         if not entry:
@@ -1700,7 +1701,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
                         and not _phone_e164(h)
                         and _phone_digits(h) == want
                     )
-                    or _national_matches(h, want)
+                    or _national_matches(h, want, allow_nanp=True)
                     for h in phones
                 )
             # Too short to qualify: only the identical "+" number, never "".
