@@ -5,6 +5,17 @@ The file-bridge protocol has its own major/minor compatibility version.
 
 ## Unreleased
 
+- Security: allowlist phone entries now match only phone handles by full
+  E.164 number (bare 10-digit numbers are treated as +1), so email handles
+  like `5551234567@evil.example` and foreign numbers sharing the last 10
+  digits no longer pass the allowlist. Chat filters match emails and group IDs
+  exactly and phone filters only against phone handles. Blocklists still match
+  phones by last 10 digits (fail closed). Non-US allowlist entries need `+CC`.
+  Phone matching accepts Unicode separators, `tel:`, chat.db `(smsfp)` /
+  `(smsft)` suffixes, and `+CC` numbers shorter than 10 digits. Bare
+  allowlist numbers authorize only unambiguous NANP numbers (`00CC` also
+  counts as a country code), and annotated blocklist phone entries still block.
+
 ## 1.4.8 - 2026-09-13
 
 - Sync shared-core implementation from grokbot-imessage-skill v1.4.8:
