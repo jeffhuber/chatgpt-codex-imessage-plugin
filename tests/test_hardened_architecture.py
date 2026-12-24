@@ -487,6 +487,11 @@ print(module.ALLOWLIST_PATH)
         self.assertFalse(helper.is_read_allowed(urn, "", policy))
         self.assertTrue(helper.is_read_allowed("+13456789012", "", policy))
         self.assertTrue(helper.is_read_allowed("+12345678901", "", policy))
+        email = helper.PrivacyPolicy(
+            mode="blocklist", allowlist=(), blocklist=("5552234567@example.com",)
+        )
+        self.assertFalse(helper.is_read_allowed("5552234567@example.com", "", email))
+        self.assertTrue(helper.is_read_allowed("+15552234567", "", email))
         for entry in ("(555) 223-4567 - Bob", "tel:+15552234567 Bob"):
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)

@@ -1016,7 +1016,8 @@ def _matches_list(
         if not is_phone and not exact_phone and not strict_bare:
             # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
             is_phone = (
-                re.match(r"(?:tel:)?[\s(]*[+0-9]", _clean_phone(entry), re.I)
+                "@" not in entry
+                and re.match(r"(?:tel:)?[\s(]*[+0-9]", _clean_phone(entry), re.I)
                 and (
                     len(_phone_digits(entry)) >= 10
                     or len(_qualified_digits(entry)) >= _MIN_INTL_PHONE_DIGITS
