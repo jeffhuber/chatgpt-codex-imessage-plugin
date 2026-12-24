@@ -361,7 +361,13 @@ print(module.ALLOWLIST_PATH)
 
     def test_short_international_contact_keys(self) -> None:
         self.assertEqual(helper._normalize_handle("+298 123456"), "+298123456")
-        self.assertEqual(helper._normalize_handle("298123456"), "")
+        self.assertEqual(helper._normalize_handle("298123456"), "298123456")
+        self.assertFalse(
+            helper.is_contact_visible(
+                "298123456",
+                helper.PrivacyPolicy(mode="allowlist", allowlist=("+298123456",), blocklist=()),
+            )
+        )
         contacts = {"+298123456": "Faroe Friend", "5551234567": "Bob"}
         block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("00298123456",))
         self.assertEqual(helper.filter_contacts(contacts, block), {"5551234567": "Bob"})
@@ -453,7 +459,10 @@ print(module.ALLOWLIST_PATH)
 
     def test_ten_digit_e164_contacts_fall_back_to_bare_key(self) -> None:
         for handle in ("+4532123456", "+6591234567"):
-            self.assertEqual(helper._contact_keys(handle), [handle, handle[1:], "011" + handle[1:]])
+            self.assertEqual(
+                helper._contact_keys(handle),
+                [handle, handle[1:], "0" + handle[3:], handle[3:], "011" + handle[1:]],
+            )
             self.assertEqual(helper.lookup_name(handle, "", {handle[1:]: "Saved bare"}), "Saved bare")
         self.assertEqual(helper._contact_keys("+298123456"), ["+298123456"])
 
@@ -673,6 +682,17 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("06 12 34 56 78",), blocklist=())
         self.assertFalse(helper.is_read_allowed("+33612345678", "", allow))
 
+    def test_short_national_contacts_show_names(self) -> None:
+        for saved in ("81234567", "8123 4567", "081234567"):
+            key = helper._normalize_handle(saved)
+            self.assertEqual(helper.lookup_name("+6581234567", "", {key: "Wei"}), "Wei", saved)
+            self.assertEqual(helper.lookup_name("+16581234567", "", {key: "Wei"}), "", saved)
+        for handle in ("81234567@x.com", "chat81234567", "urn:81234567", "12345"):
+            self.assertNotEqual(helper._normalize_handle(handle), "81234567", handle)
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+6581234567",), blocklist=())
+        self.assertFalse(helper.is_contact_visible("81234567", allow))
+        self.assertFalse(helper.is_read_allowed("81234567", "", allow))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))
@@ -680,7 +700,7 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("81234567", "", "+6581234567"))
         self.assertTrue(helper.chat_filter_matches("081234567", "", "+6581234567"))
         self.assertTrue(helper.chat_filter_matches("061234567", "", "+39061234567"))
-        self.assertTrue(helper.chat_filter_matches("4155552671", "", "+444155552671"))
+        self.assertFalse(helper.chat_filter_matches("4155552671", "", "+444155552671"))
         self.assertFalse(helper._national_matches("4155552671", "444155552671"))
         us = {"+15551234567": "Bob"}
         for handle in ("0551234567", "chat0551234567", "chat05551234567", "05551234567@x.com"):
@@ -697,8 +717,11 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("447700900123", "", "+447700900123"))
         # Bare US-shaped handles still read as +1 for exact matching...
         self.assertFalse(helper.chat_filter_matches("6592234567", "", "+6592234567"))
-        # ...but a +CC lookup also finds their national form (lookup only).
-        self.assertTrue(helper.chat_filter_matches("2079460958", "", "+442079460958"))
+        # ...so a +CC lookup never finds them as a national number.
+        self.assertFalse(helper.chat_filter_matches("2079460958", "", "+442079460958"))
+        # 770 090 0123 is not NANP (exchange starts with 0), so it is the UK number.
+        self.assertTrue(helper.chat_filter_matches("7700900123", "", "+44 7700 900123"))
+        self.assertTrue(helper.chat_filter_matches("07700900123", "", "+44 7700 900123"))
         self.assertTrue(helper.chat_filter_matches("02079460958", "", "+442079460958"))
         self.assertFalse(helper.chat_filter_matches("2079460959", "", "+442079460958"))
         self.assertEqual(helper._national_contact_name("2079460958", {"+442079460958": "Ann"}), "")
