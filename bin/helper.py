@@ -1439,7 +1439,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
     Emails and group chat IDs are returned as-is (exact match). Phone queries
-    return "+<E.164 digits>" when they start with a "+" country code, else the
+    with a country code ("+", or more than 10 digits without a national "0"
+    trunk prefix) return "+<E.164 digits>"; other phone queries return the
     last 10 digits; contact names resolve to their Contacts key.
     """
     q = q.strip()
@@ -1447,8 +1448,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         return q
     digits = re.sub(r"[^0-9]", "", q)
     if len(digits) >= 10:
-        if _has_country_code(q):
-            return "+" + _phone_e164(q)
+        if _has_country_code(q) or (len(digits) > 10 and not digits.startswith("0")):
+            return "+" + digits
         return digits[-10:]
     # Treat as a contact-name query.
     ql = q.lower()
