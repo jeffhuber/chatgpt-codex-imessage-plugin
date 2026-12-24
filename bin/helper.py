@@ -874,7 +874,8 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
     return PrivacyPolicy(mode="blocklist", blocklist=tuple(policy), allowlist=())
 
 
-_PHONE_HANDLE_RE = re.compile(r"^\+?[0-9().\- ]+$")
+_PHONE_HANDLE_RE = re.compile(r"^[+0-9().\- ]+$")
+_GROUP_ID_RE = re.compile(r"^chat[0-9]+$", re.IGNORECASE)
 
 
 def _is_phone_handle(s: str) -> bool:
@@ -885,11 +886,15 @@ def _is_phone_handle(s: str) -> bool:
     return len(re.sub(r"[^0-9]", "", value)) >= 10
 
 
+def _has_country_code(s: str) -> bool:
+    return (s or "").lstrip("( ").startswith("+")
+
+
 def _phone_e164(s: str) -> str:
     """Country-code-qualified digits; bare 10-digit numbers are treated as NANP."""
     value = (s or "").strip()
     digits = re.sub(r"[^0-9]", "", value)
-    if not value.startswith("+") and len(digits) == 10:
+    if not _has_country_code(value) and len(digits) == 10:
         return "1" + digits
     return digits
 
@@ -1434,15 +1439,15 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
     Emails and group chat IDs are returned as-is (exact match). Phone queries
-    return "+<E.164 digits>" when a country code is given, else the last 10
-    digits; contact names resolve to their Contacts key.
+    return "+<E.164 digits>" when they start with a "+" country code, else the
+    last 10 digits; contact names resolve to their Contacts key.
     """
     q = q.strip()
-    if "@" in q or q.lower().startswith("chat"):
+    if "@" in q or _GROUP_ID_RE.fullmatch(q):
         return q
     digits = re.sub(r"[^0-9]", "", q)
     if len(digits) >= 10:
-        if q.startswith("+") or len(digits) > 10:
+        if _has_country_code(q):
             return "+" + _phone_e164(q)
         return digits[-10:]
     # Treat as a contact-name query.
@@ -1456,7 +1461,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
 
 def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     handles = [h for h in (chat_id or "", sender or "") if h]
-    if "@" in chat_filter or chat_filter.lower().startswith("chat"):
+    if "@" in chat_filter or _GROUP_ID_RE.fullmatch(chat_filter):
         return any(h.lower() == chat_filter.lower() for h in handles)
     if _is_phone_handle(chat_filter):
         phones = [h for h in handles if _is_phone_handle(h)]

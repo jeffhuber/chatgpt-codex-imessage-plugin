@@ -218,6 +218,24 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(history("+44 5551234567", {}), [])
         self.assertEqual(history("5551234567@mallory.example", {}), ["mallory"])
 
+    def test_chat_filter_query_formats(self) -> None:
+        uk = {"chat_id": "+447700900123", "sender": "+447700900123"}
+        group = {"chat_id": "chat123456789012", "sender": "+447700900123"}
+        for query in ("07700 900123", "+44 7700 900123", "(+44) 7700 900123"):
+            f = helper.resolve_chat_filter(query, {})
+            self.assertTrue(helper.chat_filter_matches(uk["chat_id"], uk["sender"], f), query)
+        self.assertEqual(helper.resolve_chat_filter("Chatfield", {"7700900123": "Ann Chatfield"}), "7700900123")
+        f = helper.resolve_chat_filter("chat123456789012", {})
+        self.assertTrue(helper.chat_filter_matches(group["chat_id"], group["sender"], f))
+        self.assertFalse(helper.chat_filter_matches("chat1234567890123", "", f))
+
+    def test_parenthesized_country_code_entries_match(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("(+44) 7700 900123",), blocklist=()
+        )
+        self.assertTrue(helper.is_read_allowed("+447700900123", "+447700900123", policy))
+        self.assertFalse(helper.is_read_allowed("+17700900123", "+17700900123", policy))
+
     def test_disallowed_contact_metadata_is_not_resolved(self) -> None:
         policy = helper.PrivacyPolicy(mode="allowlist", allowlist=(), blocklist=())
         contacts = {"alice@example.com": "Alice Example"}
