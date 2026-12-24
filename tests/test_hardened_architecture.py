@@ -529,6 +529,31 @@ print(module.ALLOWLIST_PATH)
         )
         self.assertEqual(result["match_count"], 3)
 
+    def test_trunk_zero_only_after_country_code(self) -> None:
+        self.assertEqual(helper._phone_digits("+1555123(0)567"), "15551230567")
+        self.assertEqual(helper._phone_digits("+44 (0)20 7946 0958"), "442079460958")
+        self.assertEqual(helper._phone_digits("(+44) (0)20 7946 0958"), "442079460958")
+        self.assertEqual(helper._phone_digits("+4420 (0)7946 0958"), "4420079460958")
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+15551230567",))
+        self.assertTrue(helper.is_blocked("+1555123(0)567", "", block))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+1555123(0)567",))
+        self.assertTrue(helper.is_blocked("+15551230567", "", block))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+4420 (0)7946 0958",))
+        self.assertTrue(helper.is_blocked("+4420079460958", "", block))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+33 (0)6 12 34 56 78",))
+        self.assertTrue(helper.is_blocked("+330612345678", "", block))
+        self.assertTrue(helper.is_blocked("+33612345678", "", block))
+
+    def test_plus_prefixed_email_has_one_contact_key(self) -> None:
+        self.assertEqual(helper._contact_keys("+alex@example.com"), ["+alex@example.com"])
+        self.assertEqual(helper.lookup_name("+alex@example.com", "", {"xample.com": "X"}), "")
+
+    def test_group_id_query_beats_contact_name_substring(self) -> None:
+        contacts = {"5551234567": "Chatabcdef Smith", "7700900123": "Ann Chatfield"}
+        self.assertEqual(helper.resolve_chat_filter("chatABC", contacts), "chatABC")
+        self.assertEqual(helper.resolve_chat_filter("chatAB1", contacts), "chatAB1")
+        self.assertEqual(helper.resolve_chat_filter("Chatfield", contacts), "7700900123")
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):

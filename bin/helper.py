@@ -556,11 +556,11 @@ def _contact_keys(h: str) -> list[str]:
     """Contacts keys to try for a handle: its full key, then its last 10 digits
     (Contacts numbers saved without a country code)."""
     key = _normalize_handle(h)
-    if not key:
-        return []
+    if not key or "@" in key:
+        return [key] if key else []
     if key.startswith("+"):
         return [key, key[-10:]] if len(key) > 11 else [key]
-    if "@" not in key and not _qualified_digits(h):
+    if not _qualified_digits(h):
         e164 = _phone_e164(h)
         if e164:
             return [key, "+" + e164]  # bare NANP handle, Contacts saved with +1
@@ -901,9 +901,10 @@ _GROUP_ID_RE = re.compile(r"^chat[A-Za-z0-9;_+.-]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
 
 
-def _clean_phone(s: str) -> str:
+def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
     """Drop `tel:`, trailing tags like `(smsfp)`/`(filtered)` and Unicode format marks;
-    map Unicode digits, dashes and spaces to ASCII."""
+    map Unicode digits, dashes and spaces to ASCII. Unless `keep_trunk`, drop a
+    `(0)` right after a non-NANP country code."""
     out = []
     for ch in unicodedata.normalize("NFKC", s or ""):
         cat = unicodedata.category(ch)
@@ -920,12 +921,13 @@ def _clean_phone(s: str) -> str:
     if value[:4].lower() == "tel:":
         value = value[4:].strip()
     value = _PHONE_SUFFIX_RE.sub("", value).strip()
-    trunk = re.search(r"\(\s*0\s*\)", value)
-    if trunk and value.lstrip("( ").startswith(("+", "00")):
+    trunk = None if keep_trunk else re.search(r"\(\s*0\s*\)", value)
+    cc = trunk and re.fullmatch(
+        r"\(?\s*(?:\+|00)\s*([2-9][0-9]{0,2})\s*\)?[\s.-]*", value[: trunk.start()]
+    )
+    if cc:
         # "+44 (0)20 ..." drops the trunk zero; "+39 (0)6 ..." keeps it.
-        cc = re.sub(r"[^0-9]", "", value[: trunk.start()])
-        cc = cc[2:] if cc.startswith("00") else cc
-        keep = "0" if cc in _KEEP_ZERO_CC else ""
+        keep = "0" if cc.group(1) in _KEEP_ZERO_CC else ""
         value = value[: trunk.start()] + keep + value[trunk.end():]
     return value
 
@@ -1034,6 +1036,11 @@ def _last10_keys(s: str, *, both_readings: bool, is_entry: bool = False) -> set[
     keys = {(_qualified_digits(s) or digits)[-10:]}
     if bare and both_readings and len(digits) >= 10:
         keys.add(digits[-10:])
+    if both_readings:
+        # Fail closed: also compare the digits with any "(0)" left in.
+        raw = re.sub(r"[^0-9]", "", _clean_phone(s, keep_trunk=True))
+        if raw != digits:
+            keys |= {raw[-10:], (raw[2:] if raw.startswith("00") else raw)[-10:]}
     keys.discard("")
     return keys
 
@@ -1555,10 +1562,10 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     if "@" in q:
         return q
     if _GROUP_ID_RE.fullmatch(q):
-        # "chatfield" may be a contact name; numeric group IDs never are.
-        if not re.fullmatch(r"(?i:chat)[0-9]+", q):
+        # "Chatfield" may be a whole word of a contact name; otherwise it's a group ID.
+        if q.isalpha():
             for key, name in contacts.items():
-                if q.lower() in name.lower():
+                if q.lower() in re.findall(r"[a-z]+", name.lower()):
                     return key
         return q
     digits = _phone_digits(q)
