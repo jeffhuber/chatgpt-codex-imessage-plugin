@@ -894,6 +894,10 @@ def _coerce_policy(policy: PrivacyPolicy | list[str]) -> PrivacyPolicy:
 
 
 _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
+_PHONE_TOKEN_RE = re.compile(
+    r"(?:^|(?<=tel:)|(?<=[^\w:-]))\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9](?!\w)", re.I
+)
+_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
 _KEEP_ZERO_CC = ("39", "378", "379")
@@ -1009,26 +1013,30 @@ def _matches_list(
         entry = entry.strip()
         if not entry:
             continue
-        is_phone = _is_phone_handle(entry)
+        is_phone = _is_phone_handle(entry) and not _UUID_RE.search(entry)
+        numbers = [entry] if is_phone else []
         # Allowlisted phones must match by E.164 below, never by identical text.
         if not (exact_phone and is_phone) and any(entry.lower() == h.lower() for h in handles):
             return True
         if not is_phone and not exact_phone and not strict_bare:
-            # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
-            is_phone = (
-                "@" not in entry
-                and re.match(r"(?:tel:)?[\s(]*[+0-9]", _clean_phone(entry), re.I)
-                and (
-                    len(_phone_digits(entry)) >= 10
-                    or len(_qualified_digits(entry)) >= _MIN_INTL_PHONE_DIGITS
-                )
-            )
+            # Annotated blocklist entries ("Bob: +1 555 123 4567") block by the
+            # numbers in them (fail closed); opaque IDs (urn:..., UUIDs) do not.
+            if not ("@" in entry or entry.lower().startswith("chat") or _UUID_RE.search(entry)):
+                numbers = [
+                    m.group()
+                    for m in _PHONE_TOKEN_RE.finditer(_clean_phone(entry))
+                    if len(_phone_digits(m.group())) >= 10
+                    or len(_qualified_digits(m.group())) >= _MIN_INTL_PHONE_DIGITS
+                ]
+                is_phone = bool(numbers)
         if is_phone and exact_phone:
             want = _phone_e164(entry)
             if want and any(_is_phone_handle(h) and _phone_e164(h) == want for h in handles):
                 return True
         elif is_phone:
-            keys = _last10_keys(entry, both_readings=not strict_bare, is_entry=True)
+            keys = set().union(
+                *(_last10_keys(n, both_readings=not strict_bare, is_entry=True) for n in numbers)
+            )
             if any(
                 _is_phone_handle(h) and keys & _last10_keys(h, both_readings=not strict_bare)
                 for h in handles

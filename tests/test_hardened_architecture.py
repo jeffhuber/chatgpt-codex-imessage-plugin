@@ -492,7 +492,30 @@ print(module.ALLOWLIST_PATH)
         )
         self.assertFalse(helper.is_read_allowed("5552234567@example.com", "", email))
         self.assertTrue(helper.is_read_allowed("+15552234567", "", email))
-        for entry in ("(555) 223-4567 - Bob", "tel:+15552234567 Bob"):
+        for opaque in (
+            "12345678-1234-1234-1234-123456789012",
+            "thread 12345678-1234-1234-1234-123456789012",
+            "1234567890abcdef1234",
+        ):
+            p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(opaque,))
+            self.assertFalse(helper.is_read_allowed(opaque, "", p), opaque)
+            self.assertTrue(helper.is_read_allowed("+13456789012", "", p), opaque)
+            self.assertTrue(helper.is_read_allowed("+11234567890", "", p), opaque)
+        bob = helper.PrivacyPolicy(
+            mode="blocklist", allowlist=(), blocklist=("Bob: +1 555 223 4567",)
+        )
+        self.assertTrue(helper.is_read_allowed("5552234567@example.com", "", bob))
+        self.assertTrue(helper.is_read_allowed("chat5552234567", "", bob))
+        for entry in (
+            "(555) 223-4567 - Bob",
+            "tel:+15552234567 Bob",
+            "Bob: +1 555 223 4567",
+            "Bob +1 555 223 4567",
+            "iMessage;-;+15552234567",
+            "<+15552234567>",
+            '"+15552234567"',
+            "Bob: tel:+15552234567",
+        ):
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
 
