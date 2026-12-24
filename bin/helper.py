@@ -583,6 +583,8 @@ def _contact_keys(h: str) -> list[str]:
         if len(digits) > 10:
             # Bare international handle: Contacts saved with +CC, bare, or last 10.
             return ["+" + digits, key, digits[-10:]]
+        if len(_phone_digits(h)) == 10:
+            return [key, "+1" + key]  # display only: Contacts saved with +1
     return [key]
 
 
@@ -1709,8 +1711,8 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
     Emails and group chat IDs are returned as-is (exact match). Phone queries
-    with a "+" return "+<E.164 digits>"; other phone queries return their
-    digits without leading zeros (trunk or "00" prefix), matched as a suffix;
+    with a "+", "00" or "011" prefix return "+<E.164 digits>"; other phone
+    queries return their digits, matched as a suffix or national form;
     contact names resolve to their Contacts key.
     """
     q = q.strip()
@@ -1729,9 +1731,10 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
             return "+" + digits
         if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
             return "+" + digits[2:]
+        if digits.startswith("011") and len(digits) - 3 >= 10:
+            return "+" + digits[3:]  # NANP exit prefix, like 00
         if len(digits) >= 10:
-            stripped = digits.lstrip("0")
-            return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
+            return digits  # leading zeros kept: a trunk 0 is matched by country
         return q  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
@@ -1779,7 +1782,11 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             )
         if len(want) < _MIN_INTL_PHONE_DIGITS:
             return any(want in n for n in numbers)  # partial, e.g. an area code
-        return any(n.endswith(want) for n in numbers)
+        return any(n.endswith(want) for n in numbers) or any(
+            # National forms with other trunk prefixes ("8 912 ..." for +7).
+            _national_matches(chat_filter, _phone_e164(h) or _phone_digits(h), allow_nanp=True)
+            for h in phones
+        )
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
 
