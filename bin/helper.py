@@ -1063,7 +1063,12 @@ def _matches_list(
                 ]
                 if not numbers and not re.fullmatch(r"[0-9a-f-]+", entry, re.I):
                     # Letter-attached numbers ("Bob2125550123"); not hex IDs.
-                    numbers = re.findall(r"(?:\+|00)[0-9]{7,15}|[0-9]{10,15}", text)
+                    numbers = [
+                        n
+                        for n in re.findall(r"\+?[0-9](?:[\s()./-]*[0-9])+", text)
+                        if len(_phone_digits(n)) >= 10
+                        or len(_qualified_digits(n)) >= _MIN_INTL_PHONE_DIGITS
+                    ]
                 is_phone = bool(numbers)
         if is_phone and exact_phone:
             want = _phone_e164(entry)
