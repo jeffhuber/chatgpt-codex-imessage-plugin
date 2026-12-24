@@ -721,6 +721,24 @@ print(module.ALLOWLIST_PATH)
                 self.assertFalse(helper.chat_filter_matches(other, "", f), (q, other))
         self.assertFalse(helper.chat_filter_matches("+12125550123", "", "URN:biz:2125550123"))
 
+    def test_numeric_uuid_handles_and_stacked_tags(self) -> None:
+        uuid = "12345678-1234-1234-1234-123456789012"
+        for q in ("3456789012", "123456789012", "+123456789012", "1234"):
+            self.assertFalse(helper.chat_filter_matches(uuid, "", q), q)
+            self.assertFalse(helper.chat_filter_matches("urn:" + uuid, "", q), q)
+        self.assertTrue(helper.chat_filter_matches(uuid, "", uuid))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+12125550123",))
+        for handle in (
+            "+12125550123(smsfp)(filtered)",
+            "+12125550123 (smsfp) (filtered)",
+            "tel:+12125550123(smsfp)(filtered)(x)",
+        ):
+            self.assertFalse(helper.is_read_allowed(handle, handle, block), handle)
+        self.assertEqual(helper._clean_phone("+1 212 555 0123(smsfp)(filtered)"), "+1 212 555 0123")
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+12125550123",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+12125550123(smsfp)(filtered)", "", allow))
+        self.assertFalse(helper.is_read_allowed("+12125550123(smsfp)@evil.example", "", allow))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))

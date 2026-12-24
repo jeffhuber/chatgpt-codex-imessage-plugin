@@ -985,7 +985,7 @@ _PHONE_TOKEN_RE = re.compile(
 _HEX_ID_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9a-f]{16,}|[0-9A-F]{16,}")
 _EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[A-Za-z0-9.-]+")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
-_PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
+_PHONE_SUFFIX_RE = re.compile(r"(?:\s*\([a-z][a-z0-9_]*\))+$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
 _KEEP_ZERO_CC = ("39", "378", "379")
 # Trunk prefixes other than 0: Russia/Kazakhstan, Belarus, Lithuania, Hungary.
@@ -1805,7 +1805,13 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     if _PHONE_HANDLE_RE.fullmatch(_clean_phone(chat_filter)) and _phone_digits(chat_filter):
         # Any digits-only query matches phone handles only, never emails or groups.
         # Digits-only handles include SMS short codes like "262966(smsfp)".
-        phones = [h for h in handles if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))]
+        phones = [
+            h
+            for h in handles
+            if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+            and not _UUID_RE.search(h)
+            and not h.lower().startswith("urn:")
+        ]
         if _has_country_code(chat_filter) or _qualified_digits(chat_filter):
             want = _phone_e164(chat_filter)
             if len(want) >= _MIN_INTL_PHONE_DIGITS:
