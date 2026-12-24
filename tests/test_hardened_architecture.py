@@ -231,6 +231,8 @@ print(module.ALLOWLIST_PATH)
             self.assertFalse(helper.chat_filter_matches("+15551234567", "", f), query)
         f = helper.resolve_chat_filter("1 555 123 4567", {})
         self.assertFalse(helper.chat_filter_matches("+445551234567", "", f))
+        f = helper.resolve_chat_filter("1 512 345 6789", {})
+        self.assertTrue(helper.chat_filter_matches("5123456789", "", f))
         for query in ("11 91234 5678", "011 91234 5678", "0055 11 91234 5678"):
             f = helper.resolve_chat_filter(query, {})
             self.assertTrue(helper.chat_filter_matches("+5511912345678", "", f), query)

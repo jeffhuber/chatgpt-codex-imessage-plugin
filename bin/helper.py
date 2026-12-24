@@ -1471,7 +1471,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             want = _phone_e164(chat_filter)
             return any(_phone_e164(h) == want for h in phones)
         want = re.sub(r"[^0-9]", "", chat_filter)
-        return any(re.sub(r"[^0-9]", "", h).endswith(want) for h in phones)
+        return any(_phone_e164(h).endswith(want) for h in phones)
     lowered = chat_filter.lower()
     return any(lowered in h.lower() for h in handles)
 
