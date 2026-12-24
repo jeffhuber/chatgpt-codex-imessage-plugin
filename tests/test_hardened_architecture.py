@@ -599,7 +599,6 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("+447700900123", "", f))
         self.assertFalse(helper.chat_filter_matches("+4417700900123", "", f))
         f = helper.resolve_chat_filter("011 44 7700 900123", {})
-        self.assertEqual(f, "+447700900123")
         self.assertTrue(helper.chat_filter_matches("+447700900123", "", f))
         self.assertFalse(helper.chat_filter_matches("+11447700900123", "", f))
         self.assertEqual(helper.resolve_chat_filter("0114 234 5678", {}), "01142345678")
@@ -612,6 +611,29 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.lookup_name("15551234567", "", {"+15551234567": "Bob"}), "Bob")
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+15551234567",), blocklist=())
         self.assertFalse(helper.is_read_allowed("5551234567", "", allow))
+
+    def test_tel_uri_parameters_and_short_011_queries(self) -> None:
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+12125550123",))
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+12125550123",), blocklist=())
+        for handle in (
+            "tel:+12125550123;phone-context=example.com",
+            "tel:2125550123;phone-context=+1",
+            "sms:+1-212-555-0123;isub=1234",
+            "tel:+1,2125550123;ext=5",
+        ):
+            self.assertFalse(helper.is_read_allowed(handle, "", block), handle)
+            self.assertFalse(helper.is_read_allowed(handle, "", allow), handle)
+        self.assertTrue(helper.is_read_allowed("tel:+12125550124;phone-context=x", "", block))
+        f = helper.resolve_chat_filter("011 298 123456", {})
+        self.assertTrue(helper.chat_filter_matches("+298123456", "", f))
+        self.assertFalse(helper.chat_filter_matches("+298123457", "", f))
+        f = helper.resolve_chat_filter("0114 234 5678", {})
+        self.assertTrue(helper.chat_filter_matches("+441142345678", "", f))
+        self.assertFalse(helper.chat_filter_matches("+42345678", "", f))
+        self.assertFalse(helper.chat_filter_matches("+4232345678", "", f))
+        f = helper.resolve_chat_filter("0114 412 3456", {})
+        self.assertTrue(helper.chat_filter_matches("+441144123456", "", f))
+        self.assertFalse(helper.chat_filter_matches("+44123456", "", f))
 
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))

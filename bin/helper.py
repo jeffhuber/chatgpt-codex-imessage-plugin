@@ -716,8 +716,10 @@ def _national_matches(h: str, e164: str, *, allow_nanp: bool = False) -> bool:
     cc, national = _split_cc(e164)
     if len(e164) < _MIN_INTL_PHONE_DIGITS or len(national) < _MIN_NATIONAL_DIGITS:
         return False
-    if digits == "011" + e164:
-        return True  # dialed with the NANP exit prefix
+    if len(digits) >= 12 and digits == "011" + e164:
+        # Dialed with the NANP exit prefix; shorter "011..." numbers are national
+        # (Sheffield 0114 234 5678, Sapporo 011-234-5678).
+        return True
     if cc in _TRUNK_PREFIX and digits == _TRUNK_PREFIX[cc] + national:
         return True
     if cc not in _KEEP_ZERO_CC:
@@ -1092,6 +1094,9 @@ def _matches_list(
         # Dialing pauses ("+1,2125550123", "2125550123;123") still block (fail closed).
         for h in list(handles):
             c = _clean_phone(h)
+            if re.match(r"(?:tel|sms|smsto):", h.strip(), re.IGNORECASE):
+                c = re.sub(r";[^;=]*=.*$", "", c).strip()  # RFC 3966 ";phone-context=..."
+                handles.append(c)
             if re.search(r"[,;]", c) and re.fullmatch(r"[+0-9().\-/ ,;]+", c):
                 handles += [re.sub(r"[,;]", "", c), re.split(r"[,;]", c)[0].strip()]
     for entry in entries:
@@ -1711,7 +1716,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
     """Return a filter for `chat_filter_matches`.
 
     Emails and group chat IDs are returned as-is (exact match). Phone queries
-    with a "+", "00" or "011" prefix return "+<E.164 digits>"; other phone
+    with a "+" or "00" prefix return "+<E.164 digits>"; other phone
     queries return their digits, matched as a suffix or national form;
     contact names resolve to their Contacts key.
     """
@@ -1731,10 +1736,10 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
             return "+" + digits
         if digits.startswith("00") and len(digits) - 2 >= _MIN_INTL_PHONE_DIGITS:
             return "+" + digits[2:]
-        if digits.startswith("011") and len(digits) - 3 >= 10:
-            return "+" + digits[3:]  # NANP exit prefix, like 00
         if len(digits) >= 10:
-            return digits  # leading zeros kept: a trunk 0 is matched by country
+            # Leading zeros kept: "011 298 123456" matches as the NANP exit
+            # prefix and "011 91234 5678" / "0114 234 5678" as national numbers.
+            return digits
         return q  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
@@ -1774,7 +1779,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         if want.startswith("0") and len(want.lstrip("0")) >= _MIN_INTL_PHONE_DIGITS:
             # A national number with a trunk 0: only that country's number.
             return any(
-                _phone_digits(h).lstrip("0") == want.lstrip("0")
+                (not _qualified_digits(h) and _phone_digits(h).lstrip("0") == want.lstrip("0"))
                 or _national_matches(
                     chat_filter, _phone_e164(h) or _phone_digits(h), allow_nanp=True
                 )
