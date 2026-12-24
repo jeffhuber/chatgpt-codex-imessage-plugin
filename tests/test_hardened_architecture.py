@@ -440,6 +440,25 @@ print(module.ALLOWLIST_PATH)
             self.assertFalse(helper.chat_filter_matches("555123@example.com", "", f), q)
             self.assertFalse(helper.chat_filter_matches("chat555123", "", f), q)
 
+    def test_bare_ambiguous_allowlist_entries_never_match_by_text(self) -> None:
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("11912345678",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("11912345678", "11912345678", allow))
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("262966",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("262966", "262966", allow))
+
+    def test_short_double_zero_allowlist_shows_contact(self) -> None:
+        key = helper._normalize_handle("0067712345")
+        self.assertEqual(key, "+67712345")
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("0067712345",), blocklist=())
+        self.assertEqual(helper.filter_contacts({key: "Solomon"}, allow), {key: "Solomon"})
+
+    def test_short_code_history_queries(self) -> None:
+        f = helper.resolve_chat_filter("262966", {})
+        for handle in ("262966", "262966(smsfp)"):
+            self.assertTrue(helper.chat_filter_matches(handle, handle, f), handle)
+        self.assertFalse(helper.chat_filter_matches("262966@example.com", "", f))
+        self.assertFalse(helper.chat_filter_matches("chat262966", "", f))
+
     def test_annotated_blocklist_entries_fail_closed(self) -> None:
         evil = "5551234567@evil.example"
         for entry in ("+1 555 123 4567 (Bob)", "555-123-4567 work", "+15551234567,"):
