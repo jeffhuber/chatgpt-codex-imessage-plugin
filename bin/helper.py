@@ -1029,7 +1029,7 @@ def _matches_list(
             if not (lowered.startswith(("chat", "urn:")) or _UUID_RE.search(entry)):
                 text = _EMAIL_TOKEN_RE.sub(" ", _clean_phone(entry))
                 numbers = [
-                    m.group()
+                    m.group().strip()
                     for m in _PHONE_TOKEN_RE.finditer(text)
                     if len(_phone_digits(m.group())) >= 10
                     or len(_qualified_digits(m.group())) >= _MIN_INTL_PHONE_DIGITS

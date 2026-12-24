@@ -544,6 +544,18 @@ print(module.ALLOWLIST_PATH)
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
 
+    def test_annotated_blocklist_entries_with_trunk_zero_block(self) -> None:
+        for entry, handle in (
+            ("Bob: +49 (0)30 1234567", "+49301234567"),
+            ("Bob: 0049 (0)30 1234567", "+49301234567"),
+            ("Bob:+49(0)30 123456", "+4930123456"),
+            ("Ann - +44 (0)20 7946 0958", "+442079460958"),
+            ("Bob: +298 (0)123456", "+298123456"),
+        ):
+            p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertFalse(helper.is_read_allowed(handle, "", p), entry)
+            self.assertFalse(helper.is_contact_visible(handle, p), entry)
+
     def test_trunk_zero_kept_unless_after_real_country_code(self) -> None:
         self.assertEqual(helper._phone_digits("+442 (0)7946 0958"), "442079460958")
         self.assertEqual(helper._phone_digits("+44 (0)20 7946 0958"), "442079460958")
