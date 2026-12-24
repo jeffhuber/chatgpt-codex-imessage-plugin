@@ -566,7 +566,10 @@ print(module.ALLOWLIST_PATH)
     def test_numeric_query_skips_contact_names(self) -> None:
         contacts = {"5551234567": "Support 262966"}
         self.assertEqual(helper.resolve_chat_filter("262966", contacts), "262966")
-        self.assertEqual(helper.resolve_chat_filter("555-123", contacts), "555123")
+        self.assertEqual(helper.resolve_chat_filter("555-123", contacts), "555-123")
+        f = helper.resolve_chat_filter("+12345", {"5551234567": "Ext 12345"})
+        self.assertTrue(helper.chat_filter_matches("+12345", "", f))
+        self.assertFalse(helper.chat_filter_matches("+4412345", "", f))
         f = helper.resolve_chat_filter("262966", contacts)
         self.assertTrue(helper.chat_filter_matches("262966(smsfp)", "", f))
         self.assertFalse(helper.chat_filter_matches("+15551234567", "", f))

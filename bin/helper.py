@@ -1580,7 +1580,7 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         stripped = digits.lstrip("0")
         return stripped if len(stripped) >= _MIN_INTL_PHONE_DIGITS else digits
     if digits and _PHONE_HANDLE_RE.fullmatch(_clean_phone(q)):
-        return digits  # short codes and partial numbers, never contact names
+        return q  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
     for key, name in contacts.items():
