@@ -681,7 +681,7 @@ def _national_matches(h: str, e164: str) -> bool:
     """Whether bare phone handle `h` is the national form of `e164` digits under
     one non-NANP country code: "07700900123" or "7700900123" for "447700900123";
     the leading 0 stays significant for +39/+378/+379 ("061234567")."""
-    if _has_country_code(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
+    if _qualified_digits(h) or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h)):
         return False
     digits = _phone_digits(h)
     if not digits.startswith("0") and _phone_e164(h):
@@ -2109,9 +2109,8 @@ def _resolve_contact_name(to: str, contacts: dict[str, str]) -> str:
     phone numbers and emails only.
     """
     return next(
-        (contacts[k] for k in _contact_keys(to) if k in contacts),
-        _national_contact_name(to, contacts),
-    )
+        (contacts[k] for k in _contact_keys(to) if k in contacts), ""
+    ) or _national_contact_name(to, contacts)
 
 
 def action_send_preview(params, conn, contacts, privacy_policy):

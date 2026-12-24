@@ -506,6 +506,12 @@ print(module.ALLOWLIST_PATH)
         for handle in ("0551234567", "chat0551234567", "chat05551234567", "05551234567@x.com"):
             self.assertEqual(helper._national_contact_name(handle, us), "", handle)
         self.assertEqual(helper._national_contact_name("81234567", {"+6581234567": "Wei"}), "Wei")
+        self.assertFalse(helper._national_matches("0044123456789", "3344123456789"))
+        self.assertFalse(helper._national_matches("00 44 1234 56789", "3344123456789"))
+        self.assertTrue(helper._national_matches("044123456789", "3344123456789"))
+        with mock.patch.object(helper, "_national_contact_name") as fallback:
+            self.assertEqual(helper._resolve_contact_name("+6581234567", {"+6581234567": "Wei"}), "Wei")
+            fallback.assert_not_called()
 
     def test_contact_query_finds_bare_international_handle(self) -> None:
         self.assertTrue(helper.chat_filter_matches("447700900123", "", "+447700900123"))
