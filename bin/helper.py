@@ -897,6 +897,17 @@ _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.
 _KEEP_ZERO_CC = ("39", "378", "379")
+_TWO_DIGIT_CC = frozenset(
+    "20 27 30 31 32 33 34 36 39 40 41 43 44 45 46 47 48 49 51 52 53 54 55 56 57 58"
+    " 60 61 62 63 64 65 66 81 82 84 86 90 91 92 93 94 95 98".split()
+)
+
+
+def _is_country_code(d: str) -> bool:
+    """Whether `d` is exactly one ITU-T calling code (codes are prefix-free)."""
+    if not d or d[0] in "017":
+        return d == "7"
+    return len(d) == (2 if d[:2] in _TWO_DIGIT_CC else 3)
 _GROUP_ID_RE = re.compile(r"^chat[A-Za-z0-9;_+.-]+$", re.IGNORECASE)
 _MIN_INTL_PHONE_DIGITS = 7
 
@@ -925,7 +936,7 @@ def _clean_phone(s: str, *, keep_trunk: bool = False) -> str:
     cc = trunk and re.fullmatch(
         r"\(?\s*(?:\+|00)\s*([2-9][0-9]{0,2})\s*\)?[\s./-]*", value[: trunk.start()]
     )
-    if cc:
+    if cc and _is_country_code(cc.group(1)):
         # "+44 (0)20 ..." drops the trunk zero; "+39 (0)6 ..." keeps it.
         keep = "0" if cc.group(1) in _KEEP_ZERO_CC else ""
         value = value[: trunk.start()] + keep + value[trunk.end():]
@@ -1005,8 +1016,7 @@ def _matches_list(
         if not is_phone and not exact_phone and not strict_bare:
             # Annotated blocklist entries ("+1 555 123 4567 (Bob)") fail closed.
             is_phone = (
-                "@" not in entry
-                and not entry.lower().startswith("chat")
+                re.match(r"(?:tel:)?[\s(]*[+0-9]", _clean_phone(entry), re.I)
                 and (
                     len(_phone_digits(entry)) >= 10
                     or len(_qualified_digits(entry)) >= _MIN_INTL_PHONE_DIGITS

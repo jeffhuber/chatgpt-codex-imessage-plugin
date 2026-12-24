@@ -481,6 +481,27 @@ print(module.ALLOWLIST_PATH)
             ],
         )
 
+    def test_opaque_blocklist_ids_never_block_phones_by_digits(self) -> None:
+        urn = "urn:biz:12345678-1234-1234-1234-123456789012"
+        policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(urn,))
+        self.assertFalse(helper.is_read_allowed(urn, "", policy))
+        self.assertTrue(helper.is_read_allowed("+13456789012", "", policy))
+        self.assertTrue(helper.is_read_allowed("+12345678901", "", policy))
+        for entry in ("(555) 223-4567 - Bob", "tel:+15552234567 Bob"):
+            p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
+            self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
+
+    def test_trunk_zero_kept_unless_after_real_country_code(self) -> None:
+        self.assertEqual(helper._phone_digits("+442 (0)7946 0958"), "442079460958")
+        self.assertEqual(helper._phone_digits("+44 (0)20 7946 0958"), "442079460958")
+        self.assertEqual(helper._phone_digits("+353 (0)1 234 5678"), "35312345678")
+        self.assertEqual(helper._phone_digits("+49 (0)30 123456"), "4930123456")
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+442 (0)7946 0958",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("+4427946095", "", allow))
+        self.assertTrue(helper.is_read_allowed("+442079460958", "", allow))
+
     def test_bare_ambiguous_allowlist_entries_never_match_by_text(self) -> None:
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("11912345678",), blocklist=())
         self.assertFalse(helper.is_read_allowed("11912345678", "11912345678", allow))
