@@ -635,6 +635,19 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.chat_filter_matches("+441144123456", "", f))
         self.assertFalse(helper.chat_filter_matches("+44123456", "", f))
 
+    def test_00_chat_filter_and_formatted_short_blocklist_entry(self) -> None:
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", "00447700900123"))
+        self.assertTrue(helper.chat_filter_matches("07700900123", "", "0044 7700 900123"))
+        self.assertFalse(helper.chat_filter_matches("+4417700900123", "", "00447700900123"))
+        self.assertFalse(helper.chat_filter_matches("+17700900123", "", "00447700900123"))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("8123 4567",))
+        for handle in ("81234567", "8123-4567", "081234567", "+6581234567"):
+            self.assertFalse(helper.is_read_allowed(handle, "", block), handle)
+        for handle in ("81234568", "81234567@x.com", "chat81234567", "181234567"):
+            self.assertTrue(helper.is_read_allowed(handle, "", block), handle)
+        allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("8123 4567",), blocklist=())
+        self.assertFalse(helper.is_read_allowed("81234567", "", allow))
+
     def test_national_matches_shared_rules(self) -> None:
         italy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+39 06 1234567",))
         self.assertFalse(helper.is_read_allowed("061234567", "", italy))

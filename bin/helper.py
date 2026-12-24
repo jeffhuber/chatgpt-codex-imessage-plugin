@@ -1172,6 +1172,14 @@ def _matches_list(
                 if _qualified_digits(h) and _is_phone_handle(h)
             ):
                 return True
+            national = _phone_digits(entry).lstrip("0")
+            if len(national) >= _MIN_NATIONAL_DIGITS and any(
+                not _qualified_digits(h)
+                and _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+                and _phone_digits(h).lstrip("0") == national
+                for h in handles
+            ):
+                return True  # "8123 4567" blocks bare "81234567"
         # Emails, group chat IDs, and anything else match only exactly (above).
     return False
 
@@ -1758,7 +1766,7 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         # Any digits-only query matches phone handles only, never emails or groups.
         # Digits-only handles include SMS short codes like "262966(smsfp)".
         phones = [h for h in handles if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))]
-        if _has_country_code(chat_filter):
+        if _has_country_code(chat_filter) or _qualified_digits(chat_filter):
             want = _phone_e164(chat_filter)
             if want:
                 return any(
