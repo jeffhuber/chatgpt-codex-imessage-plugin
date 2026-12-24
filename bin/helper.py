@@ -841,40 +841,112 @@ class PrivacyPolicy:
     allowlist: tuple[str, ...]
 
 
-def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: bool = False) -> tuple[str, ...]:
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        return ()
+def _list_file_ok(path: Path, metadata: os.stat_result, require_root_owner: bool, require_uid_owner: bool) -> bool:
     if not stat.S_ISREG(metadata.st_mode):
         log(f"privacy policy rejected: {path} must be a regular file")
-        return ()
+        return False
     if require_root_owner:
         if metadata.st_uid != 0:
             log(f"privacy policy rejected: {path} must be root-owned")
-            return ()
+            return False
         if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             log(f"privacy policy rejected: {path} has group/world permissions")
-            return ()
+            return False
     if require_uid_owner:
         # Root-owned satisfies uid check (item 2: root/uid precedence)
         if metadata.st_uid == 0:
             if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
                 log(f"privacy policy rejected: {path} has group/world permissions")
-                return ()
+                return False
         elif metadata.st_uid != os.getuid():
             log(f"privacy policy rejected: {path} must be owned by the current user (uid {os.getuid()})")
-            return ()
+            return False
         elif metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             log(f"privacy policy rejected: {path} must not be group/world-writable")
+            return False
+    return True
+
+
+def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: bool = False, strict: bool = False) -> tuple[str, ...]:
+    try:
+        parent_flags = _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW
+        dir_fd = _open_policy_dir() if path.parent == POLICY_ROOT else os.open(str(path.parent), parent_flags)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+        except FileNotFoundError:  # only a missing list file is empty; a missing folder is unsafe
             return ()
+        finally:
+            os.close(dir_fd)
+    except (OSError, UnsafeRuntimePath) as exc:
+        log(f"privacy policy rejected: {path} could not be opened safely ({type(exc).__name__})")
+        ok = False
+    else:
+        try:
+            metadata = os.fstat(fd)
+            ok = _list_file_ok(path, metadata, require_root_owner, require_uid_owner)
+            data = b"".join(iter(lambda: os.read(fd, 1 << 16), b"")) if ok else b""
+        finally:
+            os.close(fd)
+    if not ok:
+        if strict:
+            raise UnsafeRuntimePath(f"{path.name} rejected")
+        return ()
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         out.append(line)
     return tuple(out)
+
+
+READ_POLICY_MAX_BYTES = 64
+
+
+def _open_policy_dir() -> int:
+    """Open POLICY_ROOT without following a symlink in any bridge-writable component."""
+    try:
+        parts = _runtime_relative_parts(POLICY_ROOT)
+    except UnsafeRuntimePath:
+        # Outside the bridge (root-owned hardened config): only the leaf is untrusted.
+        parts = (POLICY_ROOT.name,)
+        fd = os.open(str(POLICY_ROOT.parent), _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW)
+    else:
+        fd = _open_bridge_root()
+    try:
+        for component in parts:
+            next_fd = os.open(component, _DIR_OPEN_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_policy_mode() -> str:
+    """Read read_policy.txt without following symlinks or trusting its content."""
+    dir_fd = _open_policy_dir()
+    try:
+        fd = os.open(READ_POLICY_PATH.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise UnsafeRuntimePath("read_policy.txt is not a regular file")
+        if metadata.st_uid not in (0, os.getuid()):
+            raise UnsafeRuntimePath("read_policy.txt is not owned by the current user or root")
+        if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise UnsafeRuntimePath("read_policy.txt must not be group/world-writable")
+        if metadata.st_uid == 0 and metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise UnsafeRuntimePath("root-owned read_policy.txt has group/world permissions")
+        data = os.read(fd, READ_POLICY_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > READ_POLICY_MAX_BYTES:
+        raise UnsafeRuntimePath("read_policy.txt is too large")
+    return data.decode("utf-8").strip().lower()
 
 
 def load_privacy_policy() -> PrivacyPolicy:
@@ -886,54 +958,31 @@ def load_privacy_policy() -> PrivacyPolicy:
     if mode_override in ("allowlist", "blocklist"):
         mode = mode_override
     else:
-        # Item 1: apply the same ownership/mode check to read_policy.txt
-        can_read_policy = True
-        if WRAPPER_MODE == "product":
-            try:
-                metadata = READ_POLICY_PATH.lstat()
-                if not stat.S_ISREG(metadata.st_mode):
-                    log(f"read_policy.txt rejected: must be a regular file")
-                    can_read_policy = False
-                # Root-owned satisfies (same as _load_list)
-                elif metadata.st_uid == 0:
-                    if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-                        log(f"read_policy.txt rejected: has group/world permissions")
-                        can_read_policy = False
-                elif metadata.st_uid != os.getuid():
-                    log(f"read_policy.txt rejected: must be owned by current user (uid {os.getuid()})")
-                    can_read_policy = False
-                elif metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-                    log(f"read_policy.txt rejected: must not be group/world-writable")
-                    can_read_policy = False
-            except FileNotFoundError:
-                can_read_policy = False
-
-        if can_read_policy:
-            try:
-                mode = READ_POLICY_PATH.read_text(encoding="utf-8").strip().lower()
-            except FileNotFoundError:
-                # Product mode: missing read_policy.txt defaults to allowlist (fail closed)
-                if WRAPPER_MODE == "product":
-                    mode = "allowlist"
-                else:
-                    mode = "blocklist"
-        else:
-            # Product mode: permission check failed, treat as missing → allowlist (fail closed)
-            if WRAPPER_MODE == "product":
-                mode = "allowlist"
-            else:
-                mode = "blocklist"
+        # Missing file: product mode fails closed, baked mode keeps blocklist.
+        # Present but unsafe or unrecognized: fail closed in every mode.
+        try:
+            mode = _read_policy_mode()
+        except FileNotFoundError:
+            mode = "allowlist" if WRAPPER_MODE == "product" else "blocklist"
+        except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
+            reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
+            log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
+            mode = "allowlist"
 
         if mode not in ("allowlist", "blocklist"):
-            log(f"invalid read policy {mode!r}; failing closed in allowlist mode")
+            log("invalid read policy value; failing closed in allowlist mode")
             mode = "allowlist"
 
     require_root = os.environ.get("COWORK_IMESSAGE_REQUIRE_ROOT_POLICY") == "1"
     # Product mode: policy files must be uid-owned and not group/world-writable
     require_uid = WRAPPER_MODE == "product"
+    try:
+        blocklist = _load_list(BLOCKLIST_PATH, require_uid_owner=require_uid, strict=True)
+    except UnsafeRuntimePath:  # an unsafe blocklist must not widen access
+        return PrivacyPolicy(mode="allowlist", blocklist=(), allowlist=())
     return PrivacyPolicy(
         mode=mode,
-        blocklist=_load_list(BLOCKLIST_PATH, require_uid_owner=require_uid),
+        blocklist=blocklist,
         allowlist=_load_list(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
     )
 
