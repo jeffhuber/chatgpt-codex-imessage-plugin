@@ -669,6 +669,13 @@ def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
     """Display name for a national handle ("07700 900123"): the one name among
     country-coded Contacts numbers it is the national form of.
     Display only; never used for authorization."""
+    if (
+        _qualified_digits(h)
+        or not _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+        or (_phone_e164(h) and not _phone_digits(h).startswith("0"))
+        or len(_phone_digits(h).lstrip("0")) < _MIN_INTL_PHONE_DIGITS
+    ):
+        return ""
     names = {
         name
         for key, name in contacts.items()
@@ -1681,7 +1688,11 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
             if want:
                 return any(
                     _phone_e164(h) == want
-                    or (not _has_country_code(h) and _phone_digits(h) == want)
+                    or (
+                        not _has_country_code(h)
+                        and not _phone_e164(h)
+                        and _phone_digits(h) == want
+                    )
                     or _national_matches(h, want)
                     for h in phones
                 )

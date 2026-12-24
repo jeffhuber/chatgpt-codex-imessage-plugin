@@ -515,6 +515,13 @@ print(module.ALLOWLIST_PATH)
 
     def test_contact_query_finds_bare_international_handle(self) -> None:
         self.assertTrue(helper.chat_filter_matches("447700900123", "", "+447700900123"))
+        # 659 223 4567 is a valid US number (+16592234567), never +65 9223 4567.
+        self.assertFalse(helper.chat_filter_matches("6592234567", "", "+6592234567"))
+        self.assertTrue(helper.chat_filter_matches("+6592234567", "", "+6592234567"))
+        # 659 123 4567 can't be a US number (exchange starts with 1), so it is +65.
+        self.assertTrue(helper.chat_filter_matches("6591234567", "", "+6591234567"))
+        self.assertEqual(helper._national_contact_name("6592234567", {"+6592234567": "Wei"}), "")
+        self.assertEqual(helper._national_contact_name("+4477009", {"+4477009": "A"}), "")
         self.assertFalse(helper.chat_filter_matches("447700900124", "", "+447700900123"))
         self.assertFalse(helper.chat_filter_matches("+4447700900123", "", "+447700900123"))
 
