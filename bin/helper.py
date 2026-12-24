@@ -564,6 +564,9 @@ def _contact_keys(h: str) -> list[str]:
         e164 = _phone_e164(h)
         if e164:
             return [key, "+" + e164]  # bare NANP handle, Contacts saved with +1
+        digits = _phone_digits(h)
+        if len(digits) > 10:
+            return ["+" + digits, key]  # bare international handle, Contacts saved with +CC
     return [key]
 
 
@@ -897,7 +900,7 @@ _PHONE_HANDLE_RE = re.compile(r"^[+0-9().\-/ ]+$")
 _PHONE_TOKEN_RE = re.compile(
     r"(?<![0-9A-Za-z])\(?\s*\+?\s*[0-9][0-9()./\s-]*[0-9](?![0-9A-Za-z])"
 )
-_EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[^\s@<>\"'(),;]+")
+_EMAIL_TOKEN_RE = re.compile(r"[^\s@<>\"'(),;]+@[A-Za-z0-9.-]+")
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}", re.I)
 _PHONE_SUFFIX_RE = re.compile(r"\([a-z][a-z0-9_]*\)$", re.IGNORECASE)
 # Italy, San Marino and the Vatican keep the 0 after the country code.

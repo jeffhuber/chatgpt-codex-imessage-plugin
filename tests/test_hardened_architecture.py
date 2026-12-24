@@ -468,6 +468,17 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper._phone_e164("1 212 212 3456"), "12122123456")
         self.assertEqual(configure_allowlist.validate_entry("212 212 3456"), "212 212 3456")
 
+    def test_bare_international_handle_finds_country_coded_contact(self) -> None:
+        self.assertEqual(
+            helper._contact_keys("447700900123"), ["+447700900123", "7700900123"]
+        )
+        contacts = {"+447700900123": "Alice", "7700900123": "Other"}
+        self.assertEqual(helper._resolve_contact_name("447700900123", contacts), "Alice")
+        allow = helper.PrivacyPolicy(
+            mode="allowlist", allowlist=("+447700900123",), blocklist=()
+        )
+        self.assertFalse(helper.is_read_allowed("447700900123", "", allow))
+
     def test_contacts_lookup_keeps_non_nanp_bare_key_separate(self) -> None:
         contacts = {"2120123456": "Karim", "+2120123456": "Karim"}
         policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
@@ -526,6 +537,9 @@ print(module.ALLOWLIST_PATH)
             "Bob_5552234567",
             "+1 555 223 4567 (bob@work)",
             "bob@work.example +1 555 223 4567",
+            "bob@work.example:+15552234567",
+            "bob@work.example;+15552234567",
+            "bob@work.example,+1 555 223 4567",
         ):
             p = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=(entry,))
             self.assertFalse(helper.is_read_allowed("+15552234567", "", p), entry)
