@@ -400,6 +400,9 @@ print(module.ALLOWLIST_PATH)
         self.assertEqual(helper.filter_contacts({"0012345678": "Truncated"}, allow), {})
         block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("0012345678",))
         self.assertTrue(helper.is_blocked("+12345678", "", block))
+        block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("+67712345",))
+        self.assertTrue(helper.is_blocked("0067712345", "0067712345", block))
+        self.assertEqual(helper.filter_contacts({"0067712345": "Maybe"}, block), {})
 
     def test_contact_keys_drop_trunk_zero(self) -> None:
         key = helper._normalize_handle("+33 (0)6 12 34 56 78")

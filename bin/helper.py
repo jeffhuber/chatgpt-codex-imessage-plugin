@@ -965,6 +965,7 @@ def _matches_list(
     entries: tuple[str, ...] | list[str],
     *,
     exact_phone: bool = True,
+    strict_bare: bool = False,
 ) -> bool:
     """Match message handles against policy entries by handle type.
 
@@ -993,8 +994,11 @@ def _matches_list(
             if want and any(_is_phone_handle(h) and _phone_e164(h) == want for h in handles):
                 return True
         elif is_phone:
-            keys = _last10_keys(entry, is_entry=True)
-            if any(_is_phone_handle(h) and keys & _last10_keys(h) for h in handles):
+            keys = _last10_keys(entry, both_readings=True)
+            if any(
+                _is_phone_handle(h) and keys & _last10_keys(h, both_readings=not strict_bare)
+                for h in handles
+            ):
                 return True
         elif any(entry.lower() == h.lower() for h in handles):
             # Emails, group chat IDs, and anything else: exact, case-insensitive.
@@ -1002,14 +1006,14 @@ def _matches_list(
     return False
 
 
-def _last10_keys(s: str, *, is_entry: bool = False) -> set[str]:
-    """Last 10 digits after any `+`/`00` prefix. A bare 10-digit handle may be
-    a truncated Contacts key, so its leading `00` is not read as a prefix;
-    a bare 10-digit entry keeps both readings so blocklists fail closed."""
+def _last10_keys(s: str, *, both_readings: bool) -> set[str]:
+    """Last 10 digits after any `+`/`00` prefix. A bare 10-digit number may
+    be a truncated Contacts key, so `both_readings` keeps it with and without
+    the `00` prefix (blocklists fail closed); otherwise only the raw digits."""
     digits = _phone_digits(s)
     keys = {(_qualified_digits(s) or digits)[-10:]}
     if len(digits) == 10 and not _has_country_code(s):
-        keys = keys | {digits} if is_entry else {digits}
+        keys = keys | {digits} if both_readings else {digits}
     keys.discard("")
     return keys
 
@@ -1022,7 +1026,9 @@ def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
     if _matches_list(handle, handle, resolved.blocklist, exact_phone=False):
         return False
     if resolved.mode == "allowlist":
-        return _matches_list(handle, handle, resolved.allowlist, exact_phone=False)
+        return _matches_list(
+            handle, handle, resolved.allowlist, exact_phone=False, strict_bare=True
+        )
     return True
 
 
