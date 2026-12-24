@@ -34,7 +34,9 @@ def validate_entry(value: str) -> str:
     if not entry or len(entry) > 200 or any(ord(char) < 32 for char in entry):
         raise ValueError("entry must be 1..200 characters with no control characters")
     digits = re.sub(r"[^0-9]", "", entry)
-    if PHONE_RE.fullmatch(entry) and len(digits) >= 10:
+    if PHONE_RE.fullmatch(entry) and (
+        len(digits) >= 10 or (entry.lstrip("( ").startswith("+") and len(digits) >= 7)
+    ):
         return entry
     if EMAIL_RE.fullmatch(entry) or CHAT_RE.fullmatch(entry):
         return entry
