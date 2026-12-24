@@ -277,6 +277,35 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("+447700900123", "", allow))
         self.assertFalse(helper.is_read_allowed("+1447700900123", "", allow))
 
+    def test_short_national_contacts_and_bare_chat_filter_and_index(self) -> None:
+        # Short national contact key preserved when allowlist has qualified +CC entry
+        sg_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+6581234567",), blocklist=())
+        self.assertEqual(
+            helper.filter_contacts({"81234567": "SG Bob", "99999999": "Other"}, sg_policy),
+            {"81234567": "SG Bob"},
+        )
+        # Bare unqualified short entry never authorizes
+        bare_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("81234567",), blocklist=())
+        self.assertEqual(helper.filter_contacts({"81234567": "SG Bob"}, bare_policy), {})
+
+        # Bare handles are not split as E.164 and do not drop significant leading zeros
+        self.assertFalse(helper.chat_filter_matches("6581234567", "", "081234567"))
+        self.assertFalse(helper.chat_filter_matches("61234567", "", "061234567"))
+        self.assertTrue(helper.chat_filter_matches("061234567", "", "061234567"))
+        self.assertTrue(helper.chat_filter_matches("+39061234567", "", "061234567"))
+        self.assertFalse(helper.chat_filter_matches("+3961234567", "", "061234567"))
+        self.assertTrue(helper.chat_filter_matches("+447700900123", "", "07700 900123"))
+        self.assertFalse(helper.chat_filter_matches("79123456789", "", "8 912 345 6789"))
+        self.assertTrue(helper.chat_filter_matches("+79123456789", "", "8 912 345 6789"))
+
+        # National contact lookup uses cached index and preserves ambiguity check
+        contacts = {"+447700900123": "UK Alice"}
+        self.assertEqual(helper.lookup_name("07700 900123", "", contacts), "UK Alice")
+        with mock.patch.object(helper, "_split_cc", side_effect=AssertionError("should reuse index")):
+            self.assertEqual(helper.lookup_name("07700 900123", "", contacts), "UK Alice")
+        ambiguous = {"+447700900123": "UK Alice", "+337700900123": "FR Bob"}
+        self.assertEqual(helper.lookup_name("07700 900123", "", ambiguous), "")
+
     def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
         for handle in (
             "+15551234567(smsfp)", "+15551234567(smsft)", "+15551234567(smsft_rm)",
@@ -584,8 +613,9 @@ print(module.ALLOWLIST_PATH)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("81234567",), blocklist=())
         self.assertFalse(helper.is_read_allowed("+6581234567", "", allow))
         self.assertTrue(helper.chat_filter_matches("+447700900123", "", "07700900123"))
-        self.assertTrue(helper.chat_filter_matches("447700900123", "", "07700900123"))
-        self.assertTrue(helper.chat_filter_matches("7700900123", "", "07700900123"))
+        self.assertFalse(helper.chat_filter_matches("447700900123", "", "07700900123"))
+        self.assertFalse(helper.chat_filter_matches("7700900123", "", "07700900123"))
+        self.assertTrue(helper.chat_filter_matches("07700900123", "", "07700900123"))
         self.assertFalse(helper.chat_filter_matches("+17700900123", "", "07700900123"))
         self.assertFalse(helper.chat_filter_matches("+4417700900123", "", "07700900123"))
         self.assertFalse(helper.chat_filter_matches("+4427700900123", "", "07700900123"))
@@ -693,7 +723,7 @@ print(module.ALLOWLIST_PATH)
         for handle in ("81234567@x.com", "chat81234567", "urn:81234567", "12345"):
             self.assertNotEqual(helper._normalize_handle(handle), "81234567", handle)
         allow = helper.PrivacyPolicy(mode="allowlist", allowlist=("+6581234567",), blocklist=())
-        self.assertFalse(helper.is_contact_visible("81234567", allow))
+        self.assertTrue(helper.is_contact_visible("81234567", allow))
         self.assertFalse(helper.is_read_allowed("81234567", "", allow))
 
     def test_short_contacts_keys_for_short_numbers_and_name_filters(self) -> None:
