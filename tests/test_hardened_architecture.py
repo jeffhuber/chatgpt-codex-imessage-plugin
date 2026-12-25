@@ -309,26 +309,38 @@ print(module.ALLOWLIST_PATH)
         self.assertFalse(helper.chat_filter_matches("79123456789", "", "8 912 345 6789"))
         self.assertTrue(helper.chat_filter_matches("+79123456789", "", "8 912 345 6789"))
 
-        # National contact lookup uses cached index, invalidates on mutation, and preserves ambiguity check
-        contacts = {"+447700900123": "UK Alice"}
+        # National contact lookup uses O(1) _ContactsDict index, invalidates on mutation, and preserves ambiguity check
+        contacts = helper._ContactsDict({"+447700900123": "UK Alice"})
         self.assertEqual(helper.lookup_name("07700 900123", "", contacts), "UK Alice")
         with mock.patch.object(helper, "_split_cc", side_effect=AssertionError("should reuse index")):
             self.assertEqual(helper.lookup_name("07700 900123", "", contacts), "UK Alice")
         contacts["+447700900123"] = "UK Alice Renamed"
         self.assertEqual(helper.lookup_name("07700 900123", "", contacts), "UK Alice Renamed")
-        ambiguous = {"+447700900123": "UK Alice", "+337700900123": "FR Bob"}
+        ambiguous = helper._ContactsDict({"+447700900123": "UK Alice", "+337700900123": "FR Bob"})
         self.assertEqual(helper.lookup_name("07700 900123", "", ambiguous), "")
 
-        # Display-only lookup resolves bare handles resembling NANP when preferred NANP lookup misses
-        uk_nanp_shaped = {"+447423123456": "UK Bob"}
-        self.assertEqual(helper.lookup_name("7423123456", "", uk_nanp_shaped), "UK Bob")
-        self.assertEqual(
-            helper.lookup_name("7423123456", "", {"+17423123456": "US Bob", "+447423123456": "UK Bob"}),
-            "US Bob",
-        )
+        # Unambiguous bare NANP handle must not resolve to an unrelated foreign contact
+        self.assertEqual(helper.lookup_name("2125551234", "", {"+442125551234": "UK Bob"}), "")
         # _contact_keys must not synthesize trunk-zero key for _KEEP_ZERO_CC countries (+39)
         self.assertNotIn("0612345678", helper._contact_keys("+39612345678"))
         self.assertEqual(helper.lookup_name("+39612345678", "", {"0612345678": "Rome"}), "")
+
+        # Bare national blocklist entry ("06 12 34 56 78") blocks bare handle without trunk 0 ("612345678")
+        fr_block = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=("06 12 34 56 78",))
+        self.assertTrue(helper.is_blocked("612345678", "", fr_block))
+        self.assertFalse(helper.is_blocked("612345678@evil.com", "", fr_block))
+
+        # Short national contact-name search resolves when no full key matches
+        self.assertEqual(helper.resolve_chat_filter("SG Bob", {"81234567": "SG Bob"}), "81234567")
+
+        # action_contacts_lookup preserves full digits for bare numbers >10 digits
+        open_policy = helper.PrivacyPolicy(mode="blocklist", allowlist=(), blocklist=())
+        with mock.patch.object(helper, "bridge_role", return_value="host"):
+            res = helper.action_contacts_lookup({"name": "UK"}, None, {"07700900123": "UK Bare"}, open_policy)
+        self.assertEqual(
+            res["matches"],
+            [{"name": "UK Bare", "phone_last10": "7700900123", "phone": "07700900123"}],
+        )
 
     def test_sms_suffixed_chat_db_handles_are_phones(self) -> None:
         for handle in (
