@@ -249,7 +249,7 @@ import subprocess  # noqa: E402  — used only by send actions, keep the import 
 # Secure runtime filesystem access
 # ---------------------------------------------------------------------------
 _DIR_OPEN_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
-_FILE_NOFOLLOW_FLAGS = os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK
+_FILE_NOFOLLOW_FLAGS = os.O_NOFOLLOW | os.O_CLOEXEC | getattr(os, "O_NONBLOCK", 0)
 
 
 class UnsafeRuntimePath(RuntimeError):
@@ -550,9 +550,10 @@ def _normalize_handle(h: str) -> str:
     qualified = _qualified_digits(s)
     if len(qualified) >= _MIN_INTL_PHONE_DIGITS:
         return "+" + qualified
-    if len(digits) > 10 and not _phone_e164(s):
-        return digits  # bare international or national: keep every digit
-    if len(digits) >= 10:
+    if len(digits) > 10:
+        e164 = _phone_e164(s)
+        return "+" + e164 if e164 else digits  # bare 11-digit NANP keeps +1; other >10 keeps all digits
+    if len(digits) == 10:
         return digits[-10:]
     if len(digits) >= _MIN_NATIONAL_DIGITS and _PHONE_HANDLE_RE.fullmatch(_clean_phone(s)):
         return digits  # short national number ("8123 4567"): display-name lookup only
@@ -572,7 +573,7 @@ def _contact_keys(h: str) -> list[str]:
         if cc == "1" and len(key) < 11:
             return [key]
         keys = [key, key[1:]]  # Contacts saved bare: all digits first
-        if cc != "1" and not national.startswith("0") and len(national) >= _MIN_NATIONAL_DIGITS:
+        if cc != "1" and cc not in _KEEP_ZERO_CC and not national.startswith("0") and len(national) >= _MIN_NATIONAL_DIGITS:
             keys.append("0" + national)  # Contacts saved with a trunk 0
         if cc != "1" and len(national) >= _MIN_NATIONAL_DIGITS and len(national) != 10:
             keys.append(national)  # national numbers saved bare ("8123 4567")
@@ -603,7 +604,7 @@ def load_contacts() -> dict[str, str]:
     CardDAV/iCloud sources). Loads phones, emails, and organizations. Logs
     how many handles were loaded so debugging doesn't require guessing.
     """
-    handle_to_name: dict[str, str] = {}
+    handle_to_name: dict[str, str] = _ContactsDict()
     db_files: list[str] = []
     for pattern in _ADDRESSBOOK_PATTERNS:
         db_files.extend(glob.glob(os.path.expanduser(pattern)))
@@ -691,6 +692,77 @@ def load_contacts() -> dict[str, str]:
     return handle_to_name
 
 
+class _ContactsDict(dict):
+    """dict subclass with a lazily built national-number lookup index that
+    invalidates automatically on any in-place mutation."""
+
+    __slots__ = ("_national_index",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._national_index: dict[tuple[str, str], set[str]] | None = None
+
+    def __setitem__(self, key: str, value: str) -> None:
+        self._national_index = None
+        super().__setitem__(key, value)
+
+    def __delitem__(self, key: str) -> None:
+        self._national_index = None
+        super().__delitem__(key)
+
+    def clear(self) -> None:
+        self._national_index = None
+        super().clear()
+
+    def pop(self, *args: Any) -> Any:
+        self._national_index = None
+        return super().pop(*args)
+
+    def popitem(self) -> tuple[str, str]:
+        self._national_index = None
+        return super().popitem()
+
+    def setdefault(self, key: str, default: str = "") -> str:
+        if key not in self:
+            self._national_index = None
+        return super().setdefault(key, default)
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        self._national_index = None
+        super().update(*args, **kwargs)
+
+    def __ior__(self, other: Any) -> "_ContactsDict":
+        self._national_index = None
+        return super().__ior__(other)
+
+
+def _national_contact_index(contacts: dict[str, str]) -> dict[tuple[str, str], set[str]]:
+    """Build or reuse a national-number lookup index for country-coded contacts."""
+    if isinstance(contacts, _ContactsDict) and contacts._national_index is not None:
+        return contacts._national_index
+    index: dict[tuple[str, str], set[str]] = defaultdict(set)
+    for key, name in contacts.items():
+        if not key.startswith("+"):
+            continue
+        e164 = key[1:]
+        if not e164 or e164[0] in "01":
+            continue
+        cc, national = _split_cc(e164)
+        if len(e164) < _MIN_INTL_PHONE_DIGITS or len(national) < _MIN_NATIONAL_DIGITS:
+            continue
+        if len(e164) + 3 >= 12:
+            index[("exact", "011" + e164)].add(name)
+        if cc in _TRUNK_PREFIX:
+            index[("exact", _TRUNK_PREFIX[cc] + national)].add(name)
+        if cc in _KEEP_ZERO_CC:
+            index[("exact", national)].add(name)
+        else:
+            index[("stripped", national)].add(name)
+    if isinstance(contacts, _ContactsDict):
+        contacts._national_index = index
+    return index
+
+
 def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
     """Display name for a national handle ("07700 900123"): the one name among
     country-coded Contacts numbers it is the national form of.
@@ -702,12 +774,10 @@ def _national_contact_name(h: str, contacts: dict[str, str]) -> str:
         or len(_phone_digits(h).lstrip("0")) < _MIN_NATIONAL_DIGITS
     ):
         return ""
-    names = {
-        name
-        for key, name in contacts.items()
-        if key.startswith("+") and _national_matches(h, key[1:])
-    }
-    return names.pop() if len(names) == 1 else ""
+    digits = _phone_digits(h)
+    index = _national_contact_index(contacts)
+    names = index.get(("exact", digits), set()) | index.get(("stripped", digits.lstrip("0")), set())
+    return next(iter(names)) if len(names) == 1 else ""
 
 
 def _national_matches(h: str, e164: str) -> bool:
@@ -839,42 +909,115 @@ class PrivacyPolicy:
     mode: str
     blocklist: tuple[str, ...]
     allowlist: tuple[str, ...]
+    blocklist_unavailable: bool = False
 
 
-def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: bool = False) -> tuple[str, ...]:
-    try:
-        metadata = path.lstat()
-    except FileNotFoundError:
-        return ()
+def _list_file_ok(path: Path, metadata: os.stat_result, require_root_owner: bool, require_uid_owner: bool) -> bool:
     if not stat.S_ISREG(metadata.st_mode):
         log(f"privacy policy rejected: {path} must be a regular file")
-        return ()
+        return False
     if require_root_owner:
         if metadata.st_uid != 0:
             log(f"privacy policy rejected: {path} must be root-owned")
-            return ()
+            return False
         if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
             log(f"privacy policy rejected: {path} has group/world permissions")
-            return ()
+            return False
     if require_uid_owner:
         # Root-owned satisfies uid check (item 2: root/uid precedence)
         if metadata.st_uid == 0:
             if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
                 log(f"privacy policy rejected: {path} has group/world permissions")
-                return ()
+                return False
         elif metadata.st_uid != os.getuid():
             log(f"privacy policy rejected: {path} must be owned by the current user (uid {os.getuid()})")
-            return ()
+            return False
         elif metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
             log(f"privacy policy rejected: {path} must not be group/world-writable")
+            return False
+    return True
+
+
+def _load_list(path: Path, require_root_owner: bool = False, require_uid_owner: bool = False, strict: bool = False) -> tuple[str, ...]:
+    try:
+        parent_flags = _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW
+        dir_fd = _open_policy_dir() if path.parent == POLICY_ROOT else os.open(str(path.parent), parent_flags)
+        try:
+            fd = os.open(path.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+        except FileNotFoundError:  # only a missing list file is empty; a missing folder is unsafe
             return ()
+        finally:
+            os.close(dir_fd)
+    except (OSError, UnsafeRuntimePath) as exc:
+        log(f"privacy policy rejected: {path} could not be opened safely ({type(exc).__name__})")
+        ok = False
+    else:
+        try:
+            metadata = os.fstat(fd)
+            ok = _list_file_ok(path, metadata, require_root_owner, require_uid_owner)
+            data = b"".join(iter(lambda: os.read(fd, 1 << 16), b"")) if ok else b""
+        finally:
+            os.close(fd)
+    if not ok:
+        if strict:
+            raise UnsafeRuntimePath(f"{path.name} rejected")
+        return ()
     out = []
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
+    for line in data.decode("utf-8", errors="replace").splitlines():
         line = line.strip()
         if not line or line.startswith("#"):
             continue
         out.append(line)
     return tuple(out)
+
+
+READ_POLICY_MAX_BYTES = 64
+
+
+def _open_policy_dir() -> int:
+    """Open POLICY_ROOT without following a symlink in any bridge-writable component."""
+    try:
+        parts = _runtime_relative_parts(POLICY_ROOT)
+    except UnsafeRuntimePath:
+        # Outside the bridge (root-owned hardened config): only the leaf is untrusted.
+        parts = (POLICY_ROOT.name,)
+        fd = os.open(str(POLICY_ROOT.parent), _DIR_OPEN_FLAGS & ~os.O_NOFOLLOW)
+    else:
+        fd = _open_bridge_root()
+    try:
+        for component in parts:
+            next_fd = os.open(component, _DIR_OPEN_FLAGS, dir_fd=fd)
+            os.close(fd)
+            fd = next_fd
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd
+
+
+def _read_policy_mode() -> str:
+    """Read read_policy.txt without following symlinks or trusting its content."""
+    dir_fd = _open_policy_dir()
+    try:
+        fd = os.open(READ_POLICY_PATH.name, os.O_RDONLY | _FILE_NOFOLLOW_FLAGS, dir_fd=dir_fd)
+    finally:
+        os.close(dir_fd)
+    try:
+        metadata = os.fstat(fd)
+        if not stat.S_ISREG(metadata.st_mode):
+            raise UnsafeRuntimePath("read_policy.txt is not a regular file")
+        if metadata.st_uid not in (0, os.getuid()):
+            raise UnsafeRuntimePath("read_policy.txt is not owned by the current user or root")
+        if metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
+            raise UnsafeRuntimePath("read_policy.txt must not be group/world-writable")
+        if metadata.st_uid == 0 and metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
+            raise UnsafeRuntimePath("root-owned read_policy.txt has group/world permissions")
+        data = os.read(fd, READ_POLICY_MAX_BYTES + 1)
+    finally:
+        os.close(fd)
+    if len(data) > READ_POLICY_MAX_BYTES:
+        raise UnsafeRuntimePath("read_policy.txt is too large")
+    return data.decode("utf-8").strip().lower()
 
 
 def load_privacy_policy() -> PrivacyPolicy:
@@ -886,54 +1029,31 @@ def load_privacy_policy() -> PrivacyPolicy:
     if mode_override in ("allowlist", "blocklist"):
         mode = mode_override
     else:
-        # Item 1: apply the same ownership/mode check to read_policy.txt
-        can_read_policy = True
-        if WRAPPER_MODE == "product":
-            try:
-                metadata = READ_POLICY_PATH.lstat()
-                if not stat.S_ISREG(metadata.st_mode):
-                    log(f"read_policy.txt rejected: must be a regular file")
-                    can_read_policy = False
-                # Root-owned satisfies (same as _load_list)
-                elif metadata.st_uid == 0:
-                    if metadata.st_mode & (stat.S_IRWXG | stat.S_IRWXO):
-                        log(f"read_policy.txt rejected: has group/world permissions")
-                        can_read_policy = False
-                elif metadata.st_uid != os.getuid():
-                    log(f"read_policy.txt rejected: must be owned by current user (uid {os.getuid()})")
-                    can_read_policy = False
-                elif metadata.st_mode & (stat.S_IWGRP | stat.S_IWOTH):
-                    log(f"read_policy.txt rejected: must not be group/world-writable")
-                    can_read_policy = False
-            except FileNotFoundError:
-                can_read_policy = False
-
-        if can_read_policy:
-            try:
-                mode = READ_POLICY_PATH.read_text(encoding="utf-8").strip().lower()
-            except FileNotFoundError:
-                # Product mode: missing read_policy.txt defaults to allowlist (fail closed)
-                if WRAPPER_MODE == "product":
-                    mode = "allowlist"
-                else:
-                    mode = "blocklist"
-        else:
-            # Product mode: permission check failed, treat as missing → allowlist (fail closed)
-            if WRAPPER_MODE == "product":
-                mode = "allowlist"
-            else:
-                mode = "blocklist"
+        # Missing file: product mode fails closed, baked mode keeps blocklist.
+        # Present but unsafe or unrecognized: fail closed in every mode.
+        try:
+            mode = _read_policy_mode()
+        except FileNotFoundError:
+            mode = "allowlist" if WRAPPER_MODE == "product" else "blocklist"
+        except (OSError, UnsafeRuntimePath, UnicodeDecodeError) as exc:
+            reason = str(exc) if isinstance(exc, UnsafeRuntimePath) else type(exc).__name__
+            log(f"read_policy.txt rejected ({reason}); failing closed in allowlist mode")
+            mode = "allowlist"
 
         if mode not in ("allowlist", "blocklist"):
-            log(f"invalid read policy {mode!r}; failing closed in allowlist mode")
+            log("invalid read policy value; failing closed in allowlist mode")
             mode = "allowlist"
 
     require_root = os.environ.get("COWORK_IMESSAGE_REQUIRE_ROOT_POLICY") == "1"
     # Product mode: policy files must be uid-owned and not group/world-writable
     require_uid = WRAPPER_MODE == "product"
+    try:
+        blocklist = _load_list(BLOCKLIST_PATH, require_uid_owner=require_uid, strict=True)
+    except UnsafeRuntimePath:  # an unsafe blocklist must not widen access
+        return PrivacyPolicy(mode="allowlist", blocklist=(), allowlist=(), blocklist_unavailable=True)
     return PrivacyPolicy(
         mode=mode,
-        blocklist=_load_list(BLOCKLIST_PATH, require_uid_owner=require_uid),
+        blocklist=blocklist,
         allowlist=_load_list(ALLOWLIST_PATH, require_root_owner=require_root, require_uid_owner=require_uid),
     )
 
@@ -1170,18 +1290,31 @@ def _matches_list(
                 return True
             if strict_bare:
                 # Bare keys over 10 digits ("447700900123") carry their country:
-                # compare whole numbers, never the last 10 digits.
+                # compare whole numbers, never the last 10 digits. Bare national
+                # Contacts keys ("81234567", "06 12 34 56 78") match qualified
+                # allowlist entries ("+6581234567", "+33 6 12 34 56 78");
+                # _national_matches already excludes qualified and bare NANP handles.
                 wants = [w for w in (_phone_e164(n) for n in numbers) if w]
                 if any(
-                    _is_bare_long(h)
-                    and any(_phone_digits(h) == w or _national_matches(h, w) for w in wants)
+                    (_is_bare_long(h) and any(_phone_digits(h) == w for w in wants))
+                    or any(_national_matches(h, w) for w in wants)
                     for h in handles
                 ):
                     return True
             else:
-                # Short national handles ("81234567" for "+65 8123 4567") fail closed.
+                # Short national handles ("81234567" for "+65 8123 4567") and bare
+                # short-international handles ("298123456" for "+298 123456") fail closed.
                 wants = [q for q in (_qualified_digits(n) for n in numbers) if q]
-                if any(_national_matches(h, w) for h in handles for w in wants):
+                if any(
+                    _national_matches(h, w)
+                    or (
+                        not _qualified_digits(h)
+                        and _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+                        and _phone_digits(h) == w
+                    )
+                    for h in handles
+                    for w in wants
+                ):
                     return True
                 # National entries ("06 12 34 56 78") block their +CC handles.
                 if any(
@@ -1192,6 +1325,19 @@ def _matches_list(
                     if _qualified_digits(h) and _is_phone_handle(h)
                 ):
                     return True
+                # Bare national entries ("06 12 34 56 78") also block bare handles
+                # without the leading trunk 0 ("612345678") (fail closed).
+                for n in numbers:
+                    if _qualified_digits(n):
+                        continue
+                    national = _phone_digits(n).lstrip("0")
+                    if len(national) >= _MIN_NATIONAL_DIGITS and any(
+                        not _qualified_digits(h)
+                        and _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+                        and _phone_digits(h).lstrip("0") == national
+                        for h in handles
+                    ):
+                        return True
         elif not exact_phone and not strict_bare and _PHONE_HANDLE_RE.fullmatch(_clean_phone(entry)):
             # Short national entries ("81234567") block their +CC handles (fail closed).
             if any(
@@ -1257,7 +1403,7 @@ def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
     last-10-digit keys (country unknown) match phone entries by last 10 digits. Message read access is still
     decided by `is_read_allowed`."""
     resolved = _coerce_policy(policy)
-    if _matches_list(handle, handle, resolved.blocklist, exact_phone=False):
+    if resolved.blocklist_unavailable or _matches_list(handle, handle, resolved.blocklist, exact_phone=False):
         return False
     if resolved.mode == "allowlist":
         if _has_country_code(handle):
@@ -1270,7 +1416,10 @@ def is_contact_visible(handle: str, policy: PrivacyPolicy | list[str]) -> bool:
 
 
 def is_blocked(chat_id: str, sender: str, policy: PrivacyPolicy | list[str]) -> bool:
-    return _matches_list(chat_id, sender, _coerce_policy(policy).blocklist, exact_phone=False)
+    resolved = _coerce_policy(policy)
+    if resolved.blocklist_unavailable:
+        return True
+    return _matches_list(chat_id, sender, resolved.blocklist, exact_phone=False)
 
 
 def is_read_allowed(chat_id: str, sender: str, policy: PrivacyPolicy | list[str]) -> bool:
@@ -1747,11 +1896,11 @@ def apply_blocklist(msgs: list[dict], blocklist: list[str]) -> list[dict]:
 def filter_contacts(
     contacts: dict[str, str], policy: PrivacyPolicy | list[str]
 ) -> dict[str, str]:
-    return {
-        handle: name
+    return _ContactsDict(
+        (handle, name)
         for handle, name in contacts.items()
         if is_contact_visible(handle, policy)
-    }
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1760,6 +1909,9 @@ def filter_contacts(
 def _short_bare_key(key: str) -> bool:
     """A Contacts key under 10 digits with no country: names only, never a filter."""
     return key.isdigit() and len(key) < 10
+
+
+_SHORT_NATIONAL_FILTER_PREFIX = "national:"
 
 
 def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
@@ -1795,15 +1947,37 @@ def resolve_chat_filter(q: str, contacts: dict[str, str]) -> str:
         return q  # short codes and partial numbers, never contact names
     # Treat as a contact-name query.
     ql = q.lower()
+    short_match = ""
     for key, name in contacts.items():
-        if ql in name.lower() and not _short_bare_key(key):
-            return key
+        if ql in name.lower():
+            if not _short_bare_key(key):
+                return key
+            if not short_match and len(key) >= _MIN_INTL_PHONE_DIGITS:
+                short_match = key
+    if short_match:
+        return _SHORT_NATIONAL_FILTER_PREFIX + short_match
     # No match — fall through to raw substring match, which usually fails.
     return q
 
 
 def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
     handles = [h for h in (chat_id or "", sender or "") if h]
+    if chat_filter.startswith(_SHORT_NATIONAL_FILTER_PREFIX):
+        short_digits = chat_filter[len(_SHORT_NATIONAL_FILTER_PREFIX):]
+        if not short_digits.isdigit() or len(short_digits) < _MIN_NATIONAL_DIGITS:
+            return False
+        phones = [
+            h
+            for h in handles
+            if _PHONE_HANDLE_RE.fullmatch(_clean_phone(h))
+            and not _UUID_RE.search(h)
+            and not h.lower().startswith("urn:")
+        ]
+        return any(
+            (not _qualified_digits(h) and _phone_digits(h) == short_digits)
+            or _national_matches(short_digits, _phone_e164(h))
+            for h in phones
+        )
     if (
         "@" in chat_filter
         or _GROUP_ID_RE.fullmatch(chat_filter)
@@ -1840,19 +2014,25 @@ def chat_filter_matches(chat_id: str, sender: str, chat_filter: str) -> bool:
         want = _phone_digits(chat_filter)
         numbers = [_phone_e164(h) or _phone_digits(h) for h in phones]
         if want.startswith("0") and len(want.lstrip("0")) >= _MIN_INTL_PHONE_DIGITS:
-            # A national number with a trunk 0: only that country's number.
+            # A national number with a trunk 0: compare bare handles without
+            # dropping significant zeros; only split country-qualified handles
+            # or bare international handles (>10 digits, e.g. 447700900123).
             return any(
-                (not _qualified_digits(h) and _phone_digits(h).lstrip("0") == want.lstrip("0"))
-                or _national_matches(
-                    chat_filter, _phone_e164(h) or _phone_digits(h)
+                (not _qualified_digits(h) and _phone_digits(h) == want)
+                or _national_matches(chat_filter, _phone_e164(h))
+                or (
+                    not _qualified_digits(h)
+                    and not _phone_e164(h)
+                    and len(_phone_digits(h)) > 10
+                    and _national_matches(chat_filter, _phone_digits(h))
                 )
                 for h in phones
             )
         if len(want) < _MIN_INTL_PHONE_DIGITS:
-            return any(want in n for n in numbers)  # partial, e.g. an area code
+            return any(want in _phone_digits(h) for h in phones)  # partial, e.g. an area code
         return any(n.endswith(want) for n in numbers) or any(
             # National forms with other trunk prefixes ("8 912 ..." for +7).
-            _national_matches(chat_filter, _phone_e164(h) or _phone_digits(h))
+            _national_matches(chat_filter, _phone_e164(h))
             for h in phones
         )
     lowered = chat_filter.lower()
@@ -2086,8 +2266,8 @@ def action_contacts_lookup(params, conn, contacts, privacy_policy):
                 if match is None:
                     match = seen[(full_name, number)] = {"name": full_name, "phone_last10": last10}
                     matches.append(match)
-                if handle.startswith("+"):
-                    match.setdefault("phone", handle)  # saved with a country code
+                if handle.startswith("+") or len(_phone_digits(handle)) > 10:
+                    match.setdefault("phone", handle)  # country-coded or >10-digit bare number
     return {"query": name, "match_count": len(matches), "matches": matches[:25]}
 
 
@@ -2343,6 +2523,8 @@ def action_send(params, conn, contacts, privacy_policy):
     service = validate_service(params.get("service"))
 
     if is_blocked(to, to, privacy_policy):
+        if _coerce_policy(privacy_policy).blocklist_unavailable:
+            raise ValueError("refusing to send: contacts/blocked_chats.txt is unavailable")
         raise ValueError(
             f"refusing to send: {to!r} is in contacts/blocked_chats.txt"
         )
