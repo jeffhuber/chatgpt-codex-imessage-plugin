@@ -95,10 +95,19 @@ for line in data.decode("utf-8").splitlines():
         except ValueError as exc:
             sys.exit("rejected allowlist entry %r: %s" % (line.strip(), exc))
 config_dir, name = sys.argv[4], sys.argv[5]
-dfd = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-st = os.fstat(dfd)
-if st.st_uid != 0 or st.st_mode & 0o022:
-    sys.exit("config directory must be root-owned and not group/world writable")
+try:
+    if not config_dir.startswith("/"):
+        raise OSError("not absolute")
+    dfd = os.open("/", os.O_RDONLY | os.O_DIRECTORY)
+    for part in filter(None, config_dir.split("/")):
+        fd = os.open(part, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dfd)
+        os.close(dfd)
+        dfd = fd
+    st = os.fstat(dfd)
+    if st.st_uid != 0 or st.st_mode & 0o022:
+        raise OSError("ownership")
+except OSError as exc:
+    sys.exit("config directory must be a root-owned, non-writable real path (%s)" % exc)
 tmp = ".%s.%d.tmp" % (name, os.getpid())
 fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
 try:

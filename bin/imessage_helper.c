@@ -361,7 +361,8 @@ static int format_path(char *buffer, size_t size, const char *label,
 /*
  * Product bundles must be root-owned throughout: a same-user process could
  * otherwise swap a validated file before execv re-opens it by path. Symlinks
- * must resolve inside the bundle, where their targets are checked too.
+ * must be relative and lexically stay inside the bundle, whose entries are all
+ * checked here too.
  */
 static int validate_root_tree(const char *root, const char *path, int depth) {
     struct stat st;
@@ -376,9 +377,22 @@ static int validate_root_tree(const char *root, const char *path, int depth) {
     }
     if (S_ISLNK(st.st_mode)) {
         char target[PATH_MAX];
+        ssize_t n = readlink(path, target, sizeof(target) - 1);
+        bool inside = n > 0 && target[0] != '/';
+        int level = depth - 1;
+        if (inside) {
+            target[n] = '\0';
+            for (char *c = strtok(target, "/"); c && inside; c = strtok(NULL, "/")) {
+                if (strcmp(c, "..") == 0) {
+                    inside = --level >= 0;
+                } else if (strcmp(c, ".") != 0) {
+                    level++;
+                }
+            }
+        }
         size_t root_len = strlen(root);
-        if (realpath(path, target) == NULL || strncmp(target, root, root_len) != 0 ||
-            target[root_len] != '/') {
+        if (!inside || realpath(path, target) == NULL ||
+            strncmp(target, root, root_len) != 0 || target[root_len] != '/') {
             fprintf(stderr, "%s: bundle symlink %s escapes the bundle; refusing\n",
                     HELPER_DISPLAY_NAME, path);
             return 5;
