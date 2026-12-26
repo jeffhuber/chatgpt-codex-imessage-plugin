@@ -554,7 +554,7 @@ Or:
 }
 ```
 
-The helper writes `text` to a temporary UTF-8 file, shells out to `/usr/bin/osascript` with a short AppleScript, and deletes the tempfile (even on failure).
+The helper feeds `/usr/bin/osascript` a short AppleScript on stdin that carries `text` and `to` only as `character id {...}` code-point lists, so message content is never parsed as script source and never appears in process arguments.
 
 **Send-gate validation (enforced helper-side):**
 

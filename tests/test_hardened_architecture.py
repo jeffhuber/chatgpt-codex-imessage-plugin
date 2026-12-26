@@ -121,6 +121,25 @@ print(module.ALLOWLIST_PATH)
 
         self.assertEqual(filtered, messages[:1])
 
+    def test_allowlisted_sender_does_not_open_unlisted_group_chat(self) -> None:
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+15551234567",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("+15551234567", "+15551234567", policy))
+        self.assertFalse(helper.is_read_allowed("chat123456789", "+15551234567", policy))
+        self.assertFalse(helper.is_read_allowed("+445551234567", "", policy))
+        self.assertFalse(helper.is_read_allowed("5551234567@example.com", "", policy))
+        group_policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat123456789",), blocklist=())
+        self.assertTrue(helper.is_read_allowed("chat123456789", "+15559876543", group_policy))
+
+    def test_review_group_labels_use_only_visible_contacts(self) -> None:
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat123456789",), blocklist=())
+        msgs = [{"chat_id": "chat123456789", "sender": "+15552345678", "display_name": "",
+                 "ts_ns": 1, "ts": "t", "is_from_me": False, "text": "dinner tonight?"}]
+        with mock.patch.object(helper, "fetch_messages", return_value=msgs), \
+                mock.patch.object(helper, "load_chat_participants",
+                                  return_value={"chat123456789": ["+15552345678"]}):
+            out = helper.action_review({"days": 1}, None, {"+15552345678": "Bob Secret"}, policy)
+        self.assertNotIn("Bob", json.dumps(out))
+
     def test_allowlist_applies_to_contact_lookup(self) -> None:
         policy = helper.PrivacyPolicy(
             mode="allowlist",
@@ -897,7 +916,7 @@ print(module.ALLOWLIST_PATH)
     def test_national_trunk_handle_finds_unique_country_coded_contact(self) -> None:
         contacts = {"+447700900123": "Alice"}
         self.assertEqual(helper.lookup_name("07700900123", "", contacts), "Alice")
-        self.assertEqual(helper._resolve_contact_name("07700 900123", contacts), "Alice")
+        self.assertEqual(helper._resolve_contact_name("07700 900123", contacts), "")
         both = {"+447700900123": "Alice", "+337700900123": "Bob"}
         self.assertEqual(helper.lookup_name("07700900123", "", both), "")
         self.assertEqual(helper.lookup_name("0123", "", {"+44123": "X"}), "")
@@ -912,7 +931,7 @@ print(module.ALLOWLIST_PATH)
             ["+447700900123", "447700900123", "7700900123"],
         )
         contacts = {"+447700900123": "Alice", "7700900123": "Other"}
-        self.assertEqual(helper._resolve_contact_name("447700900123", contacts), "Alice")
+        self.assertEqual(helper._resolve_contact_name("447700900123", contacts), "")
         allow = helper.PrivacyPolicy(
             mode="allowlist", allowlist=("+447700900123",), blocklist=()
         )
