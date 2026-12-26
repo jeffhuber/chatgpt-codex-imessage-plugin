@@ -8,8 +8,10 @@ The file-bridge protocol has its own major/minor compatibility version.
 - Security: product-mode wrappers now refuse bundles that are not root-owned
   throughout, contain symlinks leaving the bundle, or sit under a directory the
   current user can write (e.g. an admin-writable `/Applications`), closing a
-  validate-then-exec swap race. `configure_allowlist.py` streams entries over
-  stdin to a root-side writer that re-validates them and renames into place.
+  validate-then-exec swap race. `configure_allowlist.py` now pipes entries via
+  `sudo tee` into a root-created 0700 staging dir inside the root-owned config
+  dir and `mv`s them into place; entries that no longer validate are dropped
+  with a warning.
 - Security: allowlist phone entries now match only phone handles by full
   E.164 number (bare 10-digit numbers are treated as +1), so email handles
   like `5551234567@evil.example` and foreign numbers sharing the last 10

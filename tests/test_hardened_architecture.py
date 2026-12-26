@@ -1605,49 +1605,51 @@ class HardenedInstallerTests(unittest.TestCase):
         self.assertIn("{{BRIDGE_ROOT}}/control/requests", template)
         self.assertNotIn("{{INSTALL_ROOT}}", template)
 
+    def _install_with_mocks(self, entries: list[str]) -> mock.Mock:
+        path = configure_allowlist.allowlist_path()
+        stats = {
+            path.parent: os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0)),
+            path: os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0)),
+        }
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", autospec=True, side_effect=lambda p: stats[p]
+        ), mock.patch.object(os, "access", return_value=False), mock.patch(
+            "pwd.getpwuid", return_value=mock.Mock(pw_name="alice")
+        ), mock.patch("builtins.print"):
+            configure_allowlist.install_entries(path, entries)
+        return mock_run
+
     def test_allowlist_install_sends_content_on_stdin_not_a_user_path(self) -> None:
         path = configure_allowlist.allowlist_path()
-        root_stat = os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
-        user_temp = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
-        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
-            configure_allowlist, "root_python", return_value="/usr/bin/python3"
-        ), mock.patch.object(Path, "lstat", return_value=root_stat), mock.patch(
-            "pwd.getpwuid", return_value=mock.Mock(pw_name="alice")
-        ):
-            configure_allowlist.install_entries(path, ["+14155551234", "alice@example.com"])
+        mock_run = self._install_with_mocks(["+14155551234", "alice@example.com"])
         commands = [call.args[0] for call in mock_run.call_args_list]
-        self.assertEqual(commands[0][:5], ["/usr/bin/sudo", "/usr/bin/python3", "-I", "-c",
-                                           configure_allowlist.ROOT_WRITER])
-        self.assertEqual(commands[0][-2:], [str(path.parent), path.name])
-        sent = mock_run.call_args_list[0].kwargs["input"].decode("utf-8")
+        staging = str(path.parent / ".allowlist-staging")
+        self.assertEqual(commands[0][1:4], ["/usr/bin/install", "-d", "-o"])
+        self.assertEqual(commands[0][-1], staging)
+        self.assertEqual(commands[1], ["/usr/bin/sudo", "/usr/bin/tee", f"{staging}/{path.name}"])
+        sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
         self.assertIn("+14155551234\n", sent)
         self.assertIn("alice@example.com\n", sent)
+        self.assertEqual(commands[3][-2:], [f"{staging}/{path.name}", str(path)])
+        user_temp = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
         for command in commands:
             for arg in command:
                 self.assertFalse(any(arg.startswith(prefix) for prefix in user_temp), arg)
 
-    def _run_root_writer(self, directory: str, content: str) -> subprocess.CompletedProcess:
-        return subprocess.run(
-            [sys.executable, "-I", "-c", configure_allowlist.ROOT_WRITER,
-             configure_allowlist.PHONE_RE.pattern, configure_allowlist.EMAIL_RE.pattern,
-             configure_allowlist.CHAT_RE.pattern, directory, "allowed_chats.txt"],
-            input=content.encode("utf-8"), capture_output=True,
-        )
+    def test_allowlist_install_rejects_non_matching_line(self) -> None:
+        mock_run = self._install_with_mocks(["+14155551234", "../etc/x"])
+        sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
+        self.assertIn("+14155551234\n", sent)
+        self.assertNotIn("../etc/x", sent)
 
-    def test_root_writer_rejects_non_matching_line(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            result = self._run_root_writer(td, configure_allowlist.HEADER + "+14155551234\n../etc/x\n")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"rejected allowlist entry", result.stderr)
-            self.assertEqual(os.listdir(td), [])
-
-    @unittest.skipIf(os.getuid() == 0, "ownership refusal is only observable as non-root")
-    def test_root_writer_refuses_user_owned_config_dir(self) -> None:
-        with tempfile.TemporaryDirectory() as td:
-            result = self._run_root_writer(td, configure_allowlist.HEADER + "+14155551234\n")
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn(b"root-owned", result.stderr)
-            self.assertEqual(os.listdir(td), [])
+    def test_allowlist_install_refuses_user_writable_config_dir(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        user_dir = os.stat_result((0o40755, 0, 0, 1, os.getuid() or 501, 0, 0, 0, 0, 0))
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", return_value=user_dir
+        ), self.assertRaises(RuntimeError):
+            configure_allowlist.install_entries(path, ["+14155551234"])
+        mock_run.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
