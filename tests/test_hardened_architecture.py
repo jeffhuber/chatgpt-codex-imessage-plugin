@@ -131,14 +131,78 @@ print(module.ALLOWLIST_PATH)
         self.assertTrue(helper.is_read_allowed("chat123456789", "+15559876543", group_policy))
 
     def test_review_group_labels_use_only_visible_contacts(self) -> None:
-        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat123456789",), blocklist=())
-        msgs = [{"chat_id": "chat123456789", "sender": "+15552345678", "display_name": "",
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("chat900000001",), blocklist=())
+        msgs = [{"chat_id": "chat900000001", "sender": "+15552348042", "display_name": "",
                  "ts_ns": 1, "ts": "t", "is_from_me": False, "text": "dinner tonight?"}]
         with mock.patch.object(helper, "fetch_messages", return_value=msgs), \
                 mock.patch.object(helper, "load_chat_participants",
-                                  return_value={"chat123456789": ["+15552345678"]}):
-            out = helper.action_review({"days": 1}, None, {"+15552345678": "Bob Secret"}, policy)
-        self.assertNotIn("Bob", json.dumps(out))
+                                  return_value={"chat900000001": ["+15552348042", "private@example.com"]}):
+            out = helper.action_review(
+                {"days": 1},
+                None,
+                {"+15552348042": "Bob Secret", "private@example.com": "Carol Private"},
+                policy,
+            )
+        rendered = json.dumps(out)
+        self.assertNotIn("Bob", rendered)
+        self.assertNotIn("8042", rendered)
+        self.assertNotIn("private@example.com", rendered)
+        self.assertEqual(out["needs_reply"][0]["label"], "chat900000001")
+
+    def test_review_group_labels_omit_blocked_handles_in_blocklist_mode(self) -> None:
+        policy = helper.PrivacyPolicy(
+            mode="blocklist",
+            allowlist=(),
+            blocklist=("blocked@example.com", "+15559997319"),
+        )
+        contacts = {
+            "+15551112222": "Alice Allowed",
+            "blocked@example.com": "Blocked Email",
+            "+15559997319": "Blocked Phone",
+        }
+        msgs = [{"chat_id": "chat900000002", "sender": "+15551112222", "display_name": "",
+                 "ts_ns": 1, "ts": "t", "is_from_me": False, "text": "dinner tonight?"}]
+        with mock.patch.object(helper, "fetch_messages", return_value=msgs), \
+                mock.patch.object(
+                    helper,
+                    "load_chat_participants",
+                    return_value={
+                        "chat900000002": ["+15551112222", "blocked@example.com", "+15559997319"]
+                    },
+                ):
+            out = helper.action_review({"days": 1}, None, contacts, policy)
+        rendered = json.dumps(out)
+        self.assertEqual(out["needs_reply"][0]["label"], "Alice")
+        self.assertNotIn("blocked@example.com", rendered)
+        self.assertNotIn("Blocked", rendered)
+        self.assertNotIn("7319", rendered)
+        # Blocked participants must not leak via "& N others" or raw fallback.
+        self.assertEqual(
+            helper.group_label(["blocked@example.com", "+15559997319"], contacts, policy),
+            "",
+        )
+        self.assertEqual(
+            helper.group_label(
+                ["+15551112222", "+15551112223", "+15551112224", "blocked@example.com"],
+                contacts,
+                policy,
+            ),
+            "Alice, …2223, …2224",
+        )
+        # Legacy list[str] blocklist and unavailable blocklist fail closed.
+        self.assertEqual(
+            helper.group_label(
+                ["+15551112222", "blocked@example.com"], contacts, ["blocked@example.com"]
+            ),
+            "Alice",
+        )
+        unavailable = helper.PrivacyPolicy(
+            mode="blocklist", allowlist=(), blocklist=(), blocklist_unavailable=True
+        )
+        self.assertEqual(
+            helper.group_label(["+15551112222"], contacts, unavailable),
+            "",
+        )
 
     def test_allowlist_applies_to_contact_lookup(self) -> None:
         policy = helper.PrivacyPolicy(
