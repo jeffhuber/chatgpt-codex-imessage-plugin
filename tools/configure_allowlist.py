@@ -90,9 +90,10 @@ def install_entries(path: Path, entries: list[str]) -> None:
     content = HEADER + "".join(f"{e}\n" for e in kept)
     # Stage only inside a root-created 0700 dir in the root-owned config dir and
     # feed content over stdin, so no user-writable path ever reaches sudo.
-    config = path.parent.lstat()
-    if not stat.S_ISDIR(config.st_mode) or config.st_uid != 0 or os.access(path.parent, os.W_OK):
-        raise RuntimeError("allowlist config directory must be root-owned and not user-writable")
+    for directory in (path.parent, *path.parent.parents):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or os.access(directory, os.W_OK):
+            raise RuntimeError(f"{directory} must be a root-owned, non-symlink, not user-writable directory")
     staging = path.parent / ".allowlist-staging"
     staged = str(staging / f"{path.name}.{os.getpid()}")
     reader = f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read"
@@ -104,7 +105,11 @@ def install_entries(path: Path, entries: list[str]) -> None:
         (["/bin/chmod", "+a", reader, staged], None),
         (["/bin/mv", "-f", staged, str(path)], None),
     ):
-        subprocess.run(["/usr/bin/sudo", *command], input=stdin, stdout=subprocess.DEVNULL, check=True)
+        try:
+            subprocess.run(["/usr/bin/sudo", *command], input=stdin, stdout=subprocess.DEVNULL, check=True)
+        except BaseException:
+            subprocess.run(["/usr/bin/sudo", "/bin/rm", "-f", staged], check=False)
+            raise
     metadata = path.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
         raise RuntimeError("installed allowlist is not a root-owned regular file")

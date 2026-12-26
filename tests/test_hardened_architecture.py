@@ -1607,12 +1607,10 @@ class HardenedInstallerTests(unittest.TestCase):
 
     def _install_with_mocks(self, entries: list[str]) -> mock.Mock:
         path = configure_allowlist.allowlist_path()
-        stats = {
-            path.parent: os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0)),
-            path: os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0)),
-        }
+        root_dir = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        stats = {path: os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0))}
         with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
-            Path, "lstat", autospec=True, side_effect=lambda p: stats[p]
+            Path, "lstat", autospec=True, side_effect=lambda p: stats.get(p, root_dir)
         ), mock.patch.object(os, "access", return_value=False), mock.patch(
             "pwd.getpwuid", return_value=mock.Mock(pw_name="alice")
         ), mock.patch("builtins.print"):
@@ -1642,6 +1640,17 @@ class HardenedInstallerTests(unittest.TestCase):
         sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
         self.assertIn("+14155551234\n", sent)
         self.assertNotIn("../etc/x", sent)
+
+    def test_allowlist_install_refuses_symlinked_ancestor(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        link = os.stat_result((0o120755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        root_dir = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", autospec=True,
+            side_effect=lambda p: link if p == path.parent.parent else root_dir,
+        ), mock.patch.object(os, "access", return_value=False), self.assertRaises(RuntimeError):
+            configure_allowlist.install_entries(path, ["+14155551234"])
+        mock_run.assert_not_called()
 
     def test_allowlist_install_refuses_user_writable_config_dir(self) -> None:
         path = configure_allowlist.allowlist_path()
