@@ -1592,89 +1592,49 @@ class HardenedInstallerTests(unittest.TestCase):
         self.assertIn("{{BRIDGE_ROOT}}/control/requests", template)
         self.assertNotIn("{{INSTALL_ROOT}}", template)
 
-    def test_allowlist_install_creates_tempfile_in_private_directory(self) -> None:
-        """Tempfile for allowlist install must be in a user-owned private directory."""
-        with tempfile.TemporaryDirectory(prefix="chatgpt-codex-allowlist-temp-test-") as td:
-            product_root = Path(td)
-            product_root.chmod(0o700)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o700)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            temp_locations = []
-            staging_dirs = []
-            original_named_temp = tempfile.NamedTemporaryFile
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_tempfile(*args, **kwargs):
-                handle = original_named_temp(*args, **kwargs)
-                temp_locations.append(Path(handle.name).parent)
-                return handle
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "NamedTemporaryFile", track_tempfile):
-                    with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                        with mock.patch.object(subprocess, "run") as mock_run:
-                            mock_run.return_value = mock.Mock(returncode=0)
-                            try:
-                                configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                            except Exception:
-                                pass
-            
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            self.assertEqual(len(temp_locations), 1)
-            temp_parent = temp_locations[0]
-            self.assertEqual(temp_parent, staging_dir)
-            
-            self.assertNotEqual(os.path.realpath(staging_dir), os.path.realpath(config_dir))
-    
-    def test_allowlist_install_works_with_root_owned_parent(self) -> None:
-        """Allowlist install must work when destination parent is root-owned."""
-        with tempfile.TemporaryDirectory(prefix="chatgpt-codex-hardened-test-") as td:
-            product_root = Path(td)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o755)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            staging_dirs = []
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                    with mock.patch.object(subprocess, "run") as mock_run:
-                        mock_run.return_value = mock.Mock(returncode=0)
-                        try:
-                            configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                        except Exception as e:
-                            if "staging directory" in str(e).lower():
-                                raise
-            
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            self.assertNotEqual(staging_dir, config_dir)
-            self.assertNotEqual(staging_dir.parent, config_dir)
-            
-            self.assertTrue(
-                str(staging_dir).startswith("/tmp/") or 
-                str(staging_dir).startswith(str(tempfile.gettempdir())),
-                f"Staging dir {staging_dir} should be in temp location"
-            )
+    def test_allowlist_install_sends_content_on_stdin_not_a_user_path(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        root_stat = os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        user_temp = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            configure_allowlist, "root_python", return_value="/usr/bin/python3"
+        ), mock.patch.object(Path, "lstat", return_value=root_stat), mock.patch(
+            "pwd.getpwuid", return_value=mock.Mock(pw_name="alice")
+        ):
+            configure_allowlist.install_entries(path, ["+14155551234", "alice@example.com"])
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        self.assertEqual(commands[0][:5], ["/usr/bin/sudo", "/usr/bin/python3", "-I", "-c",
+                                           configure_allowlist.ROOT_WRITER])
+        self.assertEqual(commands[0][-2:], [str(path.parent), path.name])
+        sent = mock_run.call_args_list[0].kwargs["input"].decode("utf-8")
+        self.assertIn("+14155551234\n", sent)
+        self.assertIn("alice@example.com\n", sent)
+        for command in commands:
+            for arg in command:
+                self.assertFalse(any(arg.startswith(prefix) for prefix in user_temp), arg)
 
+    def _run_root_writer(self, directory: str, content: str) -> subprocess.CompletedProcess:
+        return subprocess.run(
+            [sys.executable, "-I", "-c", configure_allowlist.ROOT_WRITER,
+             configure_allowlist.PHONE_RE.pattern, configure_allowlist.EMAIL_RE.pattern,
+             configure_allowlist.CHAT_RE.pattern, directory, "allowed_chats.txt"],
+            input=content.encode("utf-8"), capture_output=True,
+        )
+
+    def test_root_writer_rejects_non_matching_line(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result = self._run_root_writer(td, configure_allowlist.HEADER + "+14155551234\n../etc/x\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"rejected allowlist entry", result.stderr)
+            self.assertEqual(os.listdir(td), [])
+
+    @unittest.skipIf(os.getuid() == 0, "ownership refusal is only observable as non-root")
+    def test_root_writer_refuses_user_owned_config_dir(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            result = self._run_root_writer(td, configure_allowlist.HEADER + "+14155551234\n")
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"root-owned", result.stderr)
+            self.assertEqual(os.listdir(td), [])
 
 if __name__ == "__main__":
     unittest.main()

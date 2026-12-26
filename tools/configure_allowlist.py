@@ -7,10 +7,9 @@ import argparse
 import os
 import pwd
 import re
-import shutil
 import stat
 import subprocess
-import tempfile
+import sys
 from pathlib import Path
 
 
@@ -79,84 +78,87 @@ def read_entries(path: Path) -> list[str]:
     )
 
 
-def install_entries(path: Path, entries: list[str]) -> None:
-    expected_path = allowlist_path()
-    if path != expected_path:
-        raise RuntimeError("refusing an unexpected policy destination")
-    
-    if path.exists():
-        if path.is_symlink():
-            raise RuntimeError("allowlist path must not be a symlink")
-        if os.path.abspath(str(path)) != os.path.realpath(str(path)):
-            raise RuntimeError("allowlist path must not be a symlink")
-    else:
-        parent_canonical = path.parent.resolve(strict=False)
-        if parent_canonical != expected_path.parent.resolve(strict=False):
-            raise RuntimeError("allowlist parent directory mismatch")
-    
-    temp_dir_path = tempfile.mkdtemp(prefix="chatgpt-codex-allowlist-", suffix=".tmp")
-    temp_dir = Path(temp_dir_path)
-    
-    try:
-        fd = os.open(temp_dir, os.O_RDONLY | os.O_DIRECTORY)
+# Root-side writer: re-validates the content it reads from stdin, then writes
+# a temp file inside the root-owned config directory and renames it into place,
+# so no user-writable path is ever handed to a root process.
+ROOT_WRITER = r"""
+import os, re, sys
+patterns = [re.compile(p) for p in sys.argv[1:4]]
+config_dir, name = sys.argv[4], sys.argv[5]
+data = sys.stdin.buffer.read()
+for line in data.decode("utf-8").splitlines():
+    entry = line.strip()
+    if not entry or entry.startswith("#"):
+        continue
+    if (len(entry) > 200 or any(ord(c) < 32 for c in entry)
+            or not any(p.fullmatch(entry) for p in patterns)):
+        sys.exit("rejected allowlist entry: %r" % entry)
+dfd = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+st = os.fstat(dfd)
+if st.st_uid != 0 or st.st_mode & 0o022:
+    sys.exit("config directory must be root-owned and not group/world writable")
+tmp = ".%s.%d.tmp" % (name, os.getpid())
+fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dfd)
+try:
+    with os.fdopen(fd, "wb") as handle:
+        os.fchown(handle.fileno(), 0, 0)
+        handle.write(data)
+        handle.flush()
+        os.fsync(handle.fileno())
+    os.rename(tmp, name, src_dir_fd=dfd, dst_dir_fd=dfd)
+except BaseException:
+    os.unlink(tmp, dir_fd=dfd)
+    raise
+"""
+
+
+def _is_root_trusted(path: str) -> bool:
+    """True when the path and every parent is a root-owned, non-symlink, not group/world writable."""
+    current = Path(path)
+    if not current.is_absolute():
+        return False
+    for part in (current, *current.parents):
         try:
-            metadata = os.fstat(fd)
-            if metadata.st_uid != os.getuid():
-                raise RuntimeError("staging directory must be owned by current user")
-            if stat.S_IMODE(metadata.st_mode) & 0o077:
-                raise RuntimeError("staging directory must not have group/world permissions")
-        finally:
-            os.close(fd)
-        
-        with tempfile.NamedTemporaryFile("w", encoding="utf-8", delete=False, dir=temp_dir) as handle:
-            handle.write(HEADER)
-            for entry in sorted(set(entries), key=str.casefold):
-                handle.write(f"{entry}\n")
-            temporary = Path(handle.name)
-        subprocess.run(
-            [
-                "/usr/bin/sudo",
-                "/usr/bin/install",
-                "-o",
-                "root",
-                "-g",
-                "wheel",
-                "-m",
-                "600",
-                str(temporary),
-                str(path),
-            ],
-            check=True,
-        )
-        
-        try:
-            metadata = path.lstat()
-            if not stat.S_ISREG(metadata.st_mode):
-                raise RuntimeError("installed allowlist is not a regular file")
-            if os.path.abspath(str(path)) != os.path.realpath(str(path)):
-                raise RuntimeError("installed allowlist is a symlink")
-            post_install_canonical = path.resolve(strict=True)
-            if post_install_canonical != expected_path.resolve(strict=False):
-                raise RuntimeError("allowlist was not created at expected location")
-        except OSError as e:
-            raise RuntimeError(f"allowlist verification failed: {e}")
-        
-        subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
-        subprocess.run(
-            [
-                "/usr/bin/sudo",
-                "/bin/chmod",
-                "+a",
-                f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
-                str(path),
-            ],
-            check=True,
-        )
-    finally:
-        try:
-            shutil.rmtree(temp_dir)
+            metadata = part.lstat()
         except OSError:
-            pass
+            return False
+        if stat.S_ISLNK(metadata.st_mode) or metadata.st_uid != 0 or metadata.st_mode & 0o022:
+            return False
+    return True
+
+
+def root_python() -> str:
+    for candidate in (sys.executable, "/usr/bin/python3"):
+        if candidate and _is_root_trusted(candidate):
+            return candidate
+    raise RuntimeError("no root-owned Python interpreter available for the root-side writer")
+
+
+def install_entries(path: Path, entries: list[str]) -> None:
+    if path != allowlist_path():
+        raise RuntimeError("refusing an unexpected policy destination")
+    content = HEADER + "".join(f"{e}\n" for e in sorted(set(entries), key=str.casefold))
+    patterns = [PHONE_RE.pattern, EMAIL_RE.pattern, CHAT_RE.pattern]
+    subprocess.run(
+        ["/usr/bin/sudo", root_python(), "-I", "-c", ROOT_WRITER, *patterns,
+         str(path.parent), path.name],
+        input=content.encode("utf-8"),
+        check=True,
+    )
+    metadata = path.lstat()
+    if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
+        raise RuntimeError("installed allowlist is not a root-owned regular file")
+    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
+    subprocess.run(
+        [
+            "/usr/bin/sudo",
+            "/bin/chmod",
+            "+a",
+            f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
+            str(path),
+        ],
+        check=True,
+    )
 
 
 def main() -> int:
