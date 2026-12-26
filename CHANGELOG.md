@@ -15,6 +15,12 @@ The file-bridge protocol has its own major/minor compatibility version.
   `(smsft)` suffixes, and `+CC` numbers shorter than 10 digits. Bare
   allowlist numbers authorize only unambiguous NANP numbers (`00CC` also
   counts as a country code), and annotated blocklist phone entries still block.
+- Security: read allowlists decide on the chat, so an allowlisted sender no
+  longer opens unlisted group chats; review labels and send results show only
+  allowlisted contact names; send dialogs name a contact only on an exact
+  E.164/email match; the osascript send script carries the body and recipient
+  as code points, never script text or argv; the automated-message regexes are
+  bounded.
 
 ## 1.4.8 - 2026-09-13
 

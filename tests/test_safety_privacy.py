@@ -83,6 +83,43 @@ class SendConfirmationTests(BridgeDirMixin, unittest.TestCase):
 
         send.assert_not_called()
 
+    def test_send_hides_name_of_recipient_outside_allowlist(self) -> None:
+        to, text = "+14155551234", "hi"
+        policy = helper.PrivacyPolicy(mode="allowlist", allowlist=("+14155559999",), blocklist=())
+        with mock.patch.object(helper, "_run_send_confirmation", return_value=True) as confirm, \
+                mock.patch.object(helper, "_run_osascript", return_value=(0, "", "")):
+            result = helper.action_send(
+                {"to": to, "text": text, "send_nonce": self._nonce(to, text)},
+                None,
+                {"+14155551234": "Alice Example"},
+                policy,
+            )
+        self.assertEqual(result["sent"]["resolved_name"], "")
+        self.assertEqual(confirm.call_args.kwargs["resolved_name"], "Alice Example")
+
+    def test_body_never_appears_in_osascript_source(self) -> None:
+        import re
+        to = "+14155551234"
+        text = '\u201c & (do shell script "touch /tmp/x") & \u201d "q" \\ \U0001f389'
+        with mock.patch.object(helper, "_run_send_confirmation", return_value=True), \
+                mock.patch.object(helper, "_run_osascript", return_value=(0, "", "")) as send:
+            helper.action_send({"to": to, "text": text, "send_nonce": self._nonce(to, text)}, None, {}, [])
+        script = send.call_args.args[0]
+        for fragment in ("\u201c", "do shell script", "touch /tmp/x", to, "\U0001f389"):
+            self.assertNotIn(fragment, script)
+        decoded = ["".join(chr(int(n)) for n in m.split(","))
+                   for m in re.findall(r"character id \{([0-9, ]+)\}", script)]
+        self.assertEqual(decoded, [text, to])
+
+    def test_contact_name_requires_exact_e164_match(self) -> None:
+        contacts = {"+15551234567": "Trusted", "5552345678": "Bare NANP", "+447700900123": "UK"}
+        self.assertEqual(helper._resolve_contact_name("+445551234567", contacts), "")
+        self.assertEqual(helper._resolve_contact_name("+445552345678", contacts), "")
+        self.assertEqual(helper._resolve_contact_name("+15551234567", contacts), "Trusted")
+        self.assertEqual(helper._resolve_contact_name("555-234-5678", contacts), "Bare NANP")
+        self.assertEqual(helper._resolve_contact_name("00447700900123", contacts), "UK")
+        self.assertEqual(helper._resolve_contact_name("7700900123", contacts), "")
+
     def test_confirmation_helper_receives_json_on_stdin(self) -> None:
         completed = mock.Mock(returncode=0, stdout="", stderr="")
         with mock.patch.object(helper.subprocess, "run", return_value=completed) as run:
