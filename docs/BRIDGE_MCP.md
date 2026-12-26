@@ -248,7 +248,7 @@ The `host-assets` subcommand manages MCP plugin manifests for ChatGPT, Codex, an
 
 - **Manifest destination:** Must be `~/.agents/plugins/marketplace.json` (no other paths accepted).
 - **Plugin directory:** Must be `~/plugins/<plugin-name>/` (no other paths accepted). MCP-5 will re-verify against `~/.codex/plugins` if that path becomes canonical.
-- **Command path:** Must be an absolute path within the Bridge Pro bundle (`/Applications/Bridge Pro.app/Contents/MacOS/bridge-mcp` or similar).
+- **Command path:** Must be an absolute path within the Bridge Pro bundle (`/Applications/Bridge Pro.app/Contents/MacOS/bridge-mcp` or similar). The product wrapper refuses bundles that are not root-owned throughout or that sit under a directory the current user can write, so admin users need the bundle in a root-only location.
 - **No user paths in product mode:** The `--product openai` mode must not accept caller-controlled paths. Only `--bridge-root <path>` (DIY mode) allows custom paths.
 
 ### Permissions
