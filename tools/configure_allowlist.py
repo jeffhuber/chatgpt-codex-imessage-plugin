@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 import argparse
-import inspect
 import os
 import pwd
 import re
@@ -29,6 +28,9 @@ def allowlist_path() -> Path:
     return PRODUCT_ROOT / "users" / str(os.getuid()) / "config" / "allowed_chats.txt"
 
 
+# Entry rules live in one source string: the CLI executes it here and the
+# root-side writer runs the identical text, without re-reading this file.
+ENTRY_RULES = r'''
 def validate_entry(value: str) -> str:
     entry = value.strip()
     if not entry or len(entry) > 200 or any(ord(char) < 32 for char in entry):
@@ -59,6 +61,8 @@ def _phone_has_country(entry: str) -> bool:
         and digits[1] in "23456789"
         and digits[4] in "23456789"
     )
+'''
+exec(compile(ENTRY_RULES, f"{__file__}:ENTRY_RULES", "exec"))
 
 
 def read_entries(path: Path) -> list[str]:
@@ -111,8 +115,7 @@ except BaseException:
 ROOT_WRITER = "\n".join([
     "import os, re, sys",
     "PHONE_RE, EMAIL_RE, CHAT_RE = (re.compile(p) for p in sys.argv[1:4])",
-    inspect.getsource(validate_entry),
-    inspect.getsource(_phone_has_country),
+    ENTRY_RULES,
     _ROOT_WRITER_MAIN,
 ])
 
@@ -142,7 +145,13 @@ def root_python() -> str:
 def install_entries(path: Path, entries: list[str]) -> None:
     if path != allowlist_path():
         raise RuntimeError("refusing an unexpected policy destination")
-    content = HEADER + "".join(f"{e}\n" for e in sorted(set(entries), key=str.casefold))
+    kept = []
+    for entry in sorted(set(entries), key=str.casefold):
+        try:
+            kept.append(validate_entry(entry))
+        except ValueError:
+            print(f"dropping entry that no longer validates: {entry}", file=sys.stderr)
+    content = HEADER + "".join(f"{e}\n" for e in kept)
     patterns = [PHONE_RE.pattern, EMAIL_RE.pattern, CHAT_RE.pattern]
     subprocess.run(
         ["/usr/bin/sudo", root_python(), "-I", "-c", ROOT_WRITER, *patterns,

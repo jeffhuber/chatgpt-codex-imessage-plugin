@@ -385,8 +385,8 @@ static int validate_root_tree(const char *root, const char *path, int depth) {
         }
         return 0;
     }
-    if (st.st_mode & (S_IWGRP | S_IWOTH)) {
-        fprintf(stderr, "%s: bundle entry %s is group/world writable; refusing\n",
+    if ((st.st_mode & (S_IWGRP | S_IWOTH)) || access(path, W_OK) == 0) {
+        fprintf(stderr, "%s: bundle entry %s is writable by others; refusing\n",
                 HELPER_DISPLAY_NAME, path);
         return 5;
     }
