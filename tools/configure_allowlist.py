@@ -94,28 +94,20 @@ def install_entries(path: Path, entries: list[str]) -> None:
     if not stat.S_ISDIR(config.st_mode) or config.st_uid != 0 or os.access(path.parent, os.W_OK):
         raise RuntimeError("allowlist config directory must be root-owned and not user-writable")
     staging = path.parent / ".allowlist-staging"
-    staged = str(staging / path.name)
+    staged = str(staging / f"{path.name}.{os.getpid()}")
+    reader = f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read"
     for command, stdin in (
         (["/usr/bin/install", "-d", "-o", "root", "-g", "wheel", "-m", "700", str(staging)], None),
         (["/usr/bin/tee", staged], content.encode("utf-8")),
         (["/bin/chmod", "600", staged], None),
+        (["/bin/chmod", "-N", staged], None),
+        (["/bin/chmod", "+a", reader, staged], None),
         (["/bin/mv", "-f", staged, str(path)], None),
     ):
         subprocess.run(["/usr/bin/sudo", *command], input=stdin, stdout=subprocess.DEVNULL, check=True)
     metadata = path.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
         raise RuntimeError("installed allowlist is not a root-owned regular file")
-    subprocess.run(["/usr/bin/sudo", "/bin/chmod", "-N", str(path)], check=True)
-    subprocess.run(
-        [
-            "/usr/bin/sudo",
-            "/bin/chmod",
-            "+a",
-            f"user:{pwd.getpwuid(os.getuid()).pw_name} allow read",
-            str(path),
-        ],
-        check=True,
-    )
 
 
 def main() -> int:

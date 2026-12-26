@@ -1626,11 +1626,12 @@ class HardenedInstallerTests(unittest.TestCase):
         staging = str(path.parent / ".allowlist-staging")
         self.assertEqual(commands[0][1:4], ["/usr/bin/install", "-d", "-o"])
         self.assertEqual(commands[0][-1], staging)
-        self.assertEqual(commands[1], ["/usr/bin/sudo", "/usr/bin/tee", f"{staging}/{path.name}"])
+        self.assertEqual(commands[1][:2], ["/usr/bin/sudo", "/usr/bin/tee"])
+        self.assertTrue(commands[1][2].startswith(f"{staging}/{path.name}."))
         sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
         self.assertIn("+14155551234\n", sent)
         self.assertIn("alice@example.com\n", sent)
-        self.assertEqual(commands[3][-2:], [f"{staging}/{path.name}", str(path)])
+        self.assertEqual(commands[-1][-2:], [commands[1][2], str(path)])
         user_temp = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
         for command in commands:
             for arg in command:
