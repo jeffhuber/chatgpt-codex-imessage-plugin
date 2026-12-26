@@ -360,9 +360,10 @@ static int format_path(char *buffer, size_t size, const char *label,
 
 /*
  * Product bundles must be root-owned throughout: a same-user process could
- * otherwise swap a validated file before execv re-opens it by path.
+ * otherwise swap a validated file before execv re-opens it by path. Symlinks
+ * must resolve inside the bundle, where their targets are checked too.
  */
-static int validate_root_tree(const char *path, int depth) {
+static int validate_root_tree(const char *root, const char *path, int depth) {
     struct stat st;
     if (lstat(path, &st) != 0) {
         perror(path);
@@ -374,6 +375,14 @@ static int validate_root_tree(const char *path, int depth) {
         return 4;
     }
     if (S_ISLNK(st.st_mode)) {
+        char target[PATH_MAX];
+        size_t root_len = strlen(root);
+        if (realpath(path, target) == NULL || strncmp(target, root, root_len) != 0 ||
+            target[root_len] != '/') {
+            fprintf(stderr, "%s: bundle symlink %s escapes the bundle; refusing\n",
+                    HELPER_DISPLAY_NAME, path);
+            return 5;
+        }
         return 0;
     }
     if (st.st_mode & (S_IWGRP | S_IWOTH)) {
@@ -391,7 +400,15 @@ static int validate_root_tree(const char *path, int depth) {
     }
     int ret = 0;
     struct dirent *ent;
-    while (ret == 0 && (ent = readdir(dir)) != NULL) {
+    while (ret == 0) {
+        errno = 0;
+        if ((ent = readdir(dir)) == NULL) {
+            if (errno != 0) {
+                perror(path);
+                ret = 2;
+            }
+            break;
+        }
         if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
             continue;
         }
@@ -399,16 +416,16 @@ static int validate_root_tree(const char *path, int depth) {
         ret = format_path(child, sizeof(child), "bundle entry", "%s/%s", path,
                           ent->d_name);
         if (ret == 0) {
-            ret = validate_root_tree(child, depth + 1);
+            ret = validate_root_tree(root, child, depth + 1);
         }
     }
     closedir(dir);
     return ret;
 }
 
-/* Every directory above the bundle must be root-owned and not writable by
- * others, except sticky directories (e.g. /tmp) and the admin group (gid 80,
- * /Applications), where only root may rename the root-owned bundle. */
+/* Every directory above the bundle must be root-owned and not writable by the
+ * current user, except sticky directories (e.g. /tmp), where only root may
+ * rename the root-owned entries below it. */
 static int validate_root_ancestors(const char *bundle_path) {
     char dir[PATH_MAX];
     int ret = format_path(dir, sizeof(dir), "bundle parent", "%s", bundle_path);
@@ -434,10 +451,9 @@ static int validate_root_ancestors(const char *bundle_path) {
                     HELPER_DISPLAY_NAME, dir);
             return 4;
         }
-        bool shared = (st.st_mode & S_ISVTX) ||
-                      (st.st_gid == 80 && !(st.st_mode & S_IWOTH));
-        if (!shared && (st.st_mode & (S_IWGRP | S_IWOTH))) {
-            fprintf(stderr, "%s: bundle parent %s is group/world writable; refusing\n",
+        if (!(st.st_mode & S_ISVTX) &&
+            ((st.st_mode & S_IWOTH) || access(dir, W_OK) == 0)) {
+            fprintf(stderr, "%s: bundle parent %s is writable by this user; refusing\n",
                     HELPER_DISPLAY_NAME, dir);
             return 5;
         }
@@ -751,7 +767,7 @@ int main(int argc, char **argv) {
     ret = validate_ownership(python_interp, "Python interpreter", current_uid, bundle_owner, true, true);
     if (ret != 0) return ret;
 
-    ret = validate_root_tree(bundle_path, 0);
+    ret = validate_root_tree(bundle_path, bundle_path, 0);
     if (ret != 0) return ret;
 
     ret = validate_code_requirement(bundle_path, "app bundle", IMESSAGE_BUNDLE_ID,

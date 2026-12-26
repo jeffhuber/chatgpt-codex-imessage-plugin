@@ -1339,7 +1339,7 @@ class WrapperValidationTests(unittest.TestCase):
         source = (REPO_ROOT / "bin" / "imessage_helper.c").read_text()
 
         self.assertIn("static int format_path", source)
-        self.assertIn("bundle_owner != current_uid && bundle_owner != 0", source)
+        self.assertIn("bundle_st.st_uid != bundle_owner", source)
         for raw_target in (
             "snprintf(bridge_root",
             "snprintf(policy_dir",
@@ -1458,6 +1458,19 @@ class WrapperValidationTests(unittest.TestCase):
             )
             self.assertEqual(signed.returncode, 0, signed.stderr)
 
+            if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+                self.skipTest("root-owned product bundle needs passwordless sudo")
+            owned = subprocess.run(
+                ["sudo", "-n", "mktemp", "-d", "/private/tmp/json-path.XXXXXX"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.addCleanup(subprocess.run, ["sudo", "-n", "rm", "-rf", owned])
+            for command in (["chmod", "755", owned], ["ditto", str(bundle), f"{owned}/{bundle.name}"],
+                            ["chown", "-R", "root:wheel", owned], ["chmod", "-R", "go-w", owned]):
+                subprocess.run(["sudo", "-n", *command], check=True)
+            bundle = Path(owned) / bundle.name
+            core_bin = bundle / "Contents" / "Resources" / "core" / "bin"
+            wrapper = bundle / "Contents" / "Helpers" / "test-helper"
             result = subprocess.run(
                 [str(wrapper), "--product", "openai", "--validate-only"],
                 capture_output=True,

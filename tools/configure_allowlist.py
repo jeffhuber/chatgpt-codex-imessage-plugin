@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import os
 import pwd
 import re
@@ -78,21 +79,18 @@ def read_entries(path: Path) -> list[str]:
     )
 
 
-# Root-side writer: re-validates the content it reads from stdin, then writes
-# a temp file inside the root-owned config directory and renames it into place,
-# so no user-writable path is ever handed to a root process.
-ROOT_WRITER = r"""
-import os, re, sys
-patterns = [re.compile(p) for p in sys.argv[1:4]]
-config_dir, name = sys.argv[4], sys.argv[5]
+# Root-side writer: re-validates the content it reads from stdin with the same
+# validate_entry logic, then writes a temp file inside the root-owned config
+# directory and renames it into place, so no user-writable path reaches root.
+_ROOT_WRITER_MAIN = r"""
 data = sys.stdin.buffer.read()
 for line in data.decode("utf-8").splitlines():
-    entry = line.strip()
-    if not entry or entry.startswith("#"):
-        continue
-    if (len(entry) > 200 or any(ord(c) < 32 for c in entry)
-            or not any(p.fullmatch(entry) for p in patterns)):
-        sys.exit("rejected allowlist entry: %r" % entry)
+    if line.strip() and not line.lstrip().startswith("#"):
+        try:
+            validate_entry(line)
+        except ValueError as exc:
+            sys.exit("rejected allowlist entry %r: %s" % (line.strip(), exc))
+config_dir, name = sys.argv[4], sys.argv[5]
 dfd = os.open(config_dir, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
 st = os.fstat(dfd)
 if st.st_uid != 0 or st.st_mode & 0o022:
@@ -110,6 +108,13 @@ except BaseException:
     os.unlink(tmp, dir_fd=dfd)
     raise
 """
+ROOT_WRITER = "\n".join([
+    "import os, re, sys",
+    "PHONE_RE, EMAIL_RE, CHAT_RE = (re.compile(p) for p in sys.argv[1:4])",
+    inspect.getsource(validate_entry),
+    inspect.getsource(_phone_has_country),
+    _ROOT_WRITER_MAIN,
+])
 
 
 def _is_root_trusted(path: str) -> bool:
