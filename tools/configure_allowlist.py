@@ -108,7 +108,7 @@ def install_entries(path: Path, entries: list[str]) -> None:
         try:
             subprocess.run(["/usr/bin/sudo", *command], input=stdin, stdout=subprocess.DEVNULL, check=True)
         except BaseException:
-            subprocess.run(["/usr/bin/sudo", "/bin/rm", "-f", staged], check=False)
+            subprocess.run(["/usr/bin/sudo", "-n", "/bin/rm", "-f", staged], stderr=subprocess.DEVNULL, check=False)
             raise
     metadata = path.lstat()
     if not stat.S_ISREG(metadata.st_mode) or metadata.st_uid != 0:
