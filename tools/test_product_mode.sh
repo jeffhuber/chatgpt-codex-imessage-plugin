@@ -14,10 +14,18 @@ if [[ "$OSTYPE" == "darwin"* ]]; then
 fi
 
 TEMP_DIR=""
+ROOT_DIR=""
 TEST_HELPER=""
 BAKED_HELPER=""
 
+as_root() {
+  sudo -n "$@"
+}
+
 cleanup() {
+  if [ -n "$ROOT_DIR" ] && [ -d "$ROOT_DIR" ]; then
+    as_root rm -rf "$ROOT_DIR" || true
+  fi
   if [ -n "$TEMP_DIR" ] && [ -d "$TEMP_DIR" ]; then
     rm -rf "$TEMP_DIR"
   fi
@@ -297,7 +305,7 @@ cat > "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Resources/In
 </dict>
 </plist>
 PLIST
-chmod 700 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+chmod 755 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 (cd "$BUNDLE_PATH/Contents/Frameworks/Python.framework" && \
   ln -s A Versions/Current && \
   ln -s Versions/Current/Python Python && \
@@ -323,6 +331,32 @@ clang -Wall -Wextra -Werror -O2 \
 codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
 
 echo "  ✓ Compiled product-mode helper in bundle"
+
+set +e
+"$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null 2>&1
+exit_code=$?
+set -e
+if [ $exit_code -ne 4 ]; then
+  echo "✗ FAIL: User-owned bundle should be refused with exit 4, got $exit_code"
+  exit 1
+fi
+echo "  ✓ User-owned bundle refused with exit 4"
+
+if ! sudo -n true 2>/dev/null; then
+  if [ -n "${CI:-}" ]; then
+    echo "✗ FAIL: root-owned bundle tests need passwordless sudo in CI"
+    exit 1
+  fi
+  echo "Skipping root-owned bundle tests (passwordless sudo unavailable)"
+  exit 0
+fi
+ROOT_DIR=$(as_root mktemp -d /private/tmp/imessage-product-test.XXXXXX)
+as_root chmod 755 "$ROOT_DIR"
+as_root ditto "$BUNDLE_PATH" "$ROOT_DIR/TestApp.app"
+BUNDLE_PATH="$ROOT_DIR/TestApp.app"
+as_root chown -R root:wheel "$BUNDLE_PATH"
+as_root chmod -R go-w "$BUNDLE_PATH"
+echo "  ✓ Installed root-owned bundle copy"
 
 # Test distinct roots for each product ID
 for id in claude grok openai manager; do
@@ -388,20 +422,20 @@ echo
 
 # Test 15: Product validate-only tolerates bundles without an icon
 echo "Test 15: Product validate-only tolerates missing host icon"
-mv "$BUNDLE_PATH/Contents/Resources/AppIcon.icns" "$BUNDLE_PATH/Contents/Resources/AppIcon.icns.missing"
-codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
+as_root mv "$BUNDLE_PATH/Contents/Resources/AppIcon.icns" "$BUNDLE_PATH/Contents/Resources/AppIcon.icns.missing"
+as_root codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
 if ! "$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null; then
   echo "✗ FAIL: Missing optional host icon should not block validate-only"
   exit 1
 fi
-mv "$BUNDLE_PATH/Contents/Resources/AppIcon.icns.missing" "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
-codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
+as_root mv "$BUNDLE_PATH/Contents/Resources/AppIcon.icns.missing" "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
+as_root codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
 echo "✓ Missing optional host icon tolerated"
 echo
 
 # Test 16: Validation rejects non-executable interpreter
 echo "Test 16: Product validate-only rejects non-executable Python"
-chmod 600 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root chmod 600 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -410,13 +444,13 @@ if [ $exit_code -ne 6 ]; then
   echo "✗ FAIL: Non-executable Python should exit 6, got $exit_code"
   exit 1
 fi
-chmod 700 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root chmod 755 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 echo "✓ Non-executable Python rejected with exit 6"
 echo
 
 # Test 17: Validation rejects executables the current user cannot run
 echo "Test 17: Product validate-only rejects inaccessible execute bits"
-chmod 001 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root chmod 100 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -425,13 +459,13 @@ if [ $exit_code -ne 6 ]; then
   echo "✗ FAIL: Inaccessible execute bit should exit 6, got $exit_code"
   exit 1
 fi
-chmod 700 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root chmod 755 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 echo "✓ Inaccessible execute bit rejected with exit 6"
 echo
 
 # Test 18: Product validate-only rejects writable host icons
 echo "Test 18: Product validate-only rejects writable host icon"
-chmod 666 "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
+as_root chmod 666 "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -440,13 +474,13 @@ if [ $exit_code -ne 5 ]; then
   echo "✗ FAIL: Writable host icon should exit 5, got $exit_code"
   exit 1
 fi
-chmod 644 "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
+as_root chmod 644 "$BUNDLE_PATH/Contents/Resources/AppIcon.icns"
 echo "✓ Writable host icon rejected with exit 5"
 echo
 
 # Test 19: Product validate-only rejects bundle seal tampering
 echo "Test 19: Product validate-only rejects bundle seal tampering"
-echo "# tampered" >> "$BUNDLE_PATH/Contents/Resources/core/bin/helper.py"
+as_root sh -c 'echo "# tampered" >> "$1"' sh "$BUNDLE_PATH/Contents/Resources/core/bin/helper.py"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product claude --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -459,11 +493,11 @@ echo "✓ Tampered sealed bundle rejected with exit 10"
 echo
 
 # Re-seal the bundle, then tamper with the separately validated Python leaf.
-printf "" > "$BUNDLE_PATH/Contents/Resources/core/bin/helper.py"
-codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
+as_root sh -c ': > "$1"' sh "$BUNDLE_PATH/Contents/Resources/core/bin/helper.py"
+as_root codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
 
 echo "Test 20: Product validate-only rejects Python interpreter tampering"
-printf "tamper" >> "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root sh -c 'printf tamper >> "$1"' sh "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product openai --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -476,14 +510,15 @@ echo "✓ Tampered Python interpreter rejected with exit 10"
 echo
 
 # Restore Python and the bundle, then tamper with imessage-confirm.
-clang -Wall -Wextra -Werror -O2 -o "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python" "$TEMP_DIR/python.c"
-chmod 700 "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
-codesign --force --sign - --identifier org.python.python \
+clang -Wall -Wextra -Werror -O2 -o "$TEMP_DIR/python.bin" "$TEMP_DIR/python.c"
+as_root install -o root -g wheel -m 755 "$TEMP_DIR/python.bin" \
+  "$BUNDLE_PATH/Contents/Frameworks/Python.framework/Versions/A/Python"
+as_root codesign --force --sign - --identifier org.python.python \
   "$BUNDLE_PATH/Contents/Frameworks/Python.framework" >/dev/null
-codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
+as_root codesign --force --sign - --identifier com.test.bridgepro "$BUNDLE_PATH" >/dev/null
 
 echo "Test 21: Product validate-only rejects confirm helper tampering"
-printf "tamper" >> "$BUNDLE_PATH/Contents/Helpers/imessage-confirm"
+as_root sh -c 'printf tamper >> "$1"' sh "$BUNDLE_PATH/Contents/Helpers/imessage-confirm"
 set +e
 "$BUNDLE_PATH/Contents/Helpers/test-helper" --product openai --validate-only >/dev/null 2>&1
 exit_code=$?
@@ -493,6 +528,31 @@ if [ $exit_code -ne 10 ]; then
   exit 1
 fi
 echo "✓ Tampered confirm helper rejected with exit 10"
+echo
+
+expect_refusal() {
+  local expected="$1" label="$2"
+  set +e
+  "$BUNDLE_PATH/Contents/Helpers/test-helper" --product openai --validate-only >/dev/null 2>&1
+  local code=$?
+  set -e
+  if [ "$code" -ne "$expected" ]; then
+    echo "✗ FAIL: $label should exit $expected, got $code"
+    exit 1
+  fi
+  echo "✓ $label rejected with exit $expected"
+}
+
+echo "Test 22: Product validate-only rejects user-owned directory inside bundle"
+as_root chown "$(id -u)" "$BUNDLE_PATH/Contents/Resources/core/bin"
+expect_refusal 4 "User-owned bundle subdirectory"
+as_root chown root "$BUNDLE_PATH/Contents/Resources/core/bin"
+echo
+
+echo "Test 23: Product validate-only rejects user-owned bundle parent"
+as_root chown "$(id -u)" "$ROOT_DIR"
+expect_refusal 4 "User-owned bundle parent"
+as_root chown root "$ROOT_DIR"
 echo
 
 echo "=== All CORE-2 + CORE-3 + CORE-4 tests passed ==="

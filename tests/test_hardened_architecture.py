@@ -1339,7 +1339,7 @@ class WrapperValidationTests(unittest.TestCase):
         source = (REPO_ROOT / "bin" / "imessage_helper.c").read_text()
 
         self.assertIn("static int format_path", source)
-        self.assertIn("bundle_owner != current_uid && bundle_owner != 0", source)
+        self.assertIn("bundle_st.st_uid != bundle_owner", source)
         for raw_target in (
             "snprintf(bridge_root",
             "snprintf(policy_dir",
@@ -1458,6 +1458,19 @@ class WrapperValidationTests(unittest.TestCase):
             )
             self.assertEqual(signed.returncode, 0, signed.stderr)
 
+            if subprocess.run(["sudo", "-n", "true"], capture_output=True).returncode != 0:
+                self.skipTest("root-owned product bundle needs passwordless sudo")
+            owned = subprocess.run(
+                ["sudo", "-n", "mktemp", "-d", "/private/tmp/json-path.XXXXXX"],
+                capture_output=True, text=True, check=True,
+            ).stdout.strip()
+            self.addCleanup(subprocess.run, ["sudo", "-n", "rm", "-rf", owned])
+            for command in (["chmod", "755", owned], ["ditto", str(bundle), f"{owned}/{bundle.name}"],
+                            ["chown", "-R", "root:wheel", owned], ["chmod", "-R", "go-w", owned]):
+                subprocess.run(["sudo", "-n", *command], check=True)
+            bundle = Path(owned) / bundle.name
+            core_bin = bundle / "Contents" / "Resources" / "core" / "bin"
+            wrapper = bundle / "Contents" / "Helpers" / "test-helper"
             result = subprocess.run(
                 [str(wrapper), "--product", "openai", "--validate-only"],
                 capture_output=True,
@@ -1592,89 +1605,61 @@ class HardenedInstallerTests(unittest.TestCase):
         self.assertIn("{{BRIDGE_ROOT}}/control/requests", template)
         self.assertNotIn("{{INSTALL_ROOT}}", template)
 
-    def test_allowlist_install_creates_tempfile_in_private_directory(self) -> None:
-        """Tempfile for allowlist install must be in a user-owned private directory."""
-        with tempfile.TemporaryDirectory(prefix="chatgpt-codex-allowlist-temp-test-") as td:
-            product_root = Path(td)
-            product_root.chmod(0o700)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o700)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            temp_locations = []
-            staging_dirs = []
-            original_named_temp = tempfile.NamedTemporaryFile
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_tempfile(*args, **kwargs):
-                handle = original_named_temp(*args, **kwargs)
-                temp_locations.append(Path(handle.name).parent)
-                return handle
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "NamedTemporaryFile", track_tempfile):
-                    with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                        with mock.patch.object(subprocess, "run") as mock_run:
-                            mock_run.return_value = mock.Mock(returncode=0)
-                            try:
-                                configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                            except Exception:
-                                pass
-            
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            self.assertEqual(len(temp_locations), 1)
-            temp_parent = temp_locations[0]
-            self.assertEqual(temp_parent, staging_dir)
-            
-            self.assertNotEqual(os.path.realpath(staging_dir), os.path.realpath(config_dir))
-    
-    def test_allowlist_install_works_with_root_owned_parent(self) -> None:
-        """Allowlist install must work when destination parent is root-owned."""
-        with tempfile.TemporaryDirectory(prefix="chatgpt-codex-hardened-test-") as td:
-            product_root = Path(td)
-            user_dir = product_root / "users" / str(os.getuid())
-            config_dir = user_dir / "config"
-            config_dir.mkdir(parents=True, mode=0o755)
-            allowlist = config_dir / "allowed_chats.txt"
-            
-            staging_dirs = []
-            original_mkdtemp = tempfile.mkdtemp
-            
-            def track_mkdtemp(*args, **kwargs):
-                dir_path = original_mkdtemp(*args, **kwargs)
-                staging_dirs.append(Path(dir_path))
-                return dir_path
-            
-            with mock.patch.object(configure_allowlist, "PRODUCT_ROOT", product_root):
-                with mock.patch.object(tempfile, "mkdtemp", track_mkdtemp):
-                    with mock.patch.object(subprocess, "run") as mock_run:
-                        mock_run.return_value = mock.Mock(returncode=0)
-                        try:
-                            configure_allowlist.install_entries(allowlist, ["+14155551234"])
-                        except Exception as e:
-                            if "staging directory" in str(e).lower():
-                                raise
-            
-            self.assertEqual(len(staging_dirs), 1)
-            staging_dir = staging_dirs[0]
-            
-            self.assertNotEqual(staging_dir, config_dir)
-            self.assertNotEqual(staging_dir.parent, config_dir)
-            
-            self.assertTrue(
-                str(staging_dir).startswith("/tmp/") or 
-                str(staging_dir).startswith(str(tempfile.gettempdir())),
-                f"Staging dir {staging_dir} should be in temp location"
-            )
+    def _install_with_mocks(self, entries: list[str]) -> mock.Mock:
+        path = configure_allowlist.allowlist_path()
+        root_dir = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        stats = {path: os.stat_result((0o100600, 0, 0, 1, 0, 0, 0, 0, 0, 0))}
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", autospec=True, side_effect=lambda p: stats.get(p, root_dir)
+        ), mock.patch.object(os, "access", return_value=False), mock.patch(
+            "pwd.getpwuid", return_value=mock.Mock(pw_name="alice")
+        ), mock.patch("builtins.print"):
+            configure_allowlist.install_entries(path, entries)
+        return mock_run
 
+    def test_allowlist_install_sends_content_on_stdin_not_a_user_path(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        mock_run = self._install_with_mocks(["+14155551234", "alice@example.com"])
+        commands = [call.args[0] for call in mock_run.call_args_list]
+        staging = str(path.parent / ".allowlist-staging")
+        self.assertEqual(commands[0][1:4], ["/usr/bin/install", "-d", "-o"])
+        self.assertEqual(commands[0][-1], staging)
+        self.assertEqual(commands[1][:2], ["/usr/bin/sudo", "/usr/bin/tee"])
+        self.assertTrue(commands[1][2].startswith(f"{staging}/{path.name}."))
+        sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
+        self.assertIn("+14155551234\n", sent)
+        self.assertIn("alice@example.com\n", sent)
+        self.assertEqual(commands[-1][-2:], [commands[1][2], str(path)])
+        user_temp = {tempfile.gettempdir(), os.path.realpath(tempfile.gettempdir())}
+        for command in commands:
+            for arg in command:
+                self.assertFalse(any(arg.startswith(prefix) for prefix in user_temp), arg)
+
+    def test_allowlist_install_rejects_non_matching_line(self) -> None:
+        mock_run = self._install_with_mocks(["+14155551234", "../etc/x"])
+        sent = mock_run.call_args_list[1].kwargs["input"].decode("utf-8")
+        self.assertIn("+14155551234\n", sent)
+        self.assertNotIn("../etc/x", sent)
+
+    def test_allowlist_install_refuses_symlinked_ancestor(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        link = os.stat_result((0o120755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        root_dir = os.stat_result((0o40755, 0, 0, 1, 0, 0, 0, 0, 0, 0))
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", autospec=True,
+            side_effect=lambda p: link if p == path.parent.parent else root_dir,
+        ), mock.patch.object(os, "access", return_value=False), self.assertRaises(RuntimeError):
+            configure_allowlist.install_entries(path, ["+14155551234"])
+        mock_run.assert_not_called()
+
+    def test_allowlist_install_refuses_user_writable_config_dir(self) -> None:
+        path = configure_allowlist.allowlist_path()
+        user_dir = os.stat_result((0o40755, 0, 0, 1, os.getuid() or 501, 0, 0, 0, 0, 0))
+        with mock.patch.object(subprocess, "run") as mock_run, mock.patch.object(
+            Path, "lstat", return_value=user_dir
+        ), self.assertRaises(RuntimeError):
+            configure_allowlist.install_entries(path, ["+14155551234"])
+        mock_run.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

@@ -14,6 +14,7 @@
  *   runs the bundled interpreter with -I -B.
  */
 
+#include <dirent.h>
 #include <errno.h>
 #include <libgen.h>
 #include <limits.h>
@@ -357,6 +358,123 @@ static int format_path(char *buffer, size_t size, const char *label,
     return 0;
 }
 
+/*
+ * Product bundles must be root-owned throughout: a same-user process could
+ * otherwise swap a validated file before execv re-opens it by path. Symlinks
+ * must be relative and lexically stay inside the bundle, whose entries are all
+ * checked here too.
+ */
+static int validate_root_tree(const char *root, const char *path, int depth) {
+    struct stat st;
+    if (lstat(path, &st) != 0) {
+        perror(path);
+        return 2;
+    }
+    if (st.st_uid != 0) {
+        fprintf(stderr, "%s: bundle entry %s has uid %u, expected root; refusing\n",
+                HELPER_DISPLAY_NAME, path, (unsigned int)st.st_uid);
+        return 4;
+    }
+    if (S_ISLNK(st.st_mode)) {
+        char target[PATH_MAX];
+        ssize_t n = readlink(path, target, sizeof(target) - 1);
+        bool inside = n > 0 && target[0] != '/';
+        int level = depth - 1;
+        if (inside) {
+            target[n] = '\0';
+            for (char *c = strtok(target, "/"); c && inside; c = strtok(NULL, "/")) {
+                if (strcmp(c, "..") == 0) {
+                    inside = --level >= 0;
+                } else if (strcmp(c, ".") != 0) {
+                    level++;
+                }
+            }
+        }
+        size_t root_len = strlen(root);
+        if (!inside || realpath(path, target) == NULL ||
+            strncmp(target, root, root_len) != 0 || target[root_len] != '/') {
+            fprintf(stderr, "%s: bundle symlink %s escapes the bundle; refusing\n",
+                    HELPER_DISPLAY_NAME, path);
+            return 5;
+        }
+        return 0;
+    }
+    if ((st.st_mode & (S_IWGRP | S_IWOTH)) || access(path, W_OK) == 0) {
+        fprintf(stderr, "%s: bundle entry %s is writable by others; refusing\n",
+                HELPER_DISPLAY_NAME, path);
+        return 5;
+    }
+    if (!S_ISDIR(st.st_mode)) {
+        return 0;
+    }
+    DIR *dir = depth > 64 ? NULL : opendir(path);
+    if (!dir) {
+        perror(path);
+        return 2;
+    }
+    int ret = 0;
+    struct dirent *ent;
+    while (ret == 0) {
+        errno = 0;
+        if ((ent = readdir(dir)) == NULL) {
+            if (errno != 0) {
+                perror(path);
+                ret = 2;
+            }
+            break;
+        }
+        if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+            continue;
+        }
+        char child[PATH_MAX];
+        ret = format_path(child, sizeof(child), "bundle entry", "%s/%s", path,
+                          ent->d_name);
+        if (ret == 0) {
+            ret = validate_root_tree(root, child, depth + 1);
+        }
+    }
+    closedir(dir);
+    return ret;
+}
+
+/* Every directory above the bundle must be root-owned and not writable by the
+ * current user, except sticky directories (e.g. /tmp), where only root may
+ * rename the root-owned entries below it. */
+static int validate_root_ancestors(const char *bundle_path) {
+    char dir[PATH_MAX];
+    int ret = format_path(dir, sizeof(dir), "bundle parent", "%s", bundle_path);
+    if (ret != 0) return ret;
+    while (strcmp(dir, "/") != 0) {
+        char *slash = strrchr(dir, '/');
+        if (!slash) {
+            return 9;
+        }
+        if (slash == dir) {
+            slash[1] = '\0';
+        } else {
+            *slash = '\0';
+        }
+        struct stat st;
+        if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) {
+            fprintf(stderr, "%s: bundle parent %s is not a directory; refusing\n",
+                    HELPER_DISPLAY_NAME, dir);
+            return 3;
+        }
+        if (st.st_uid != 0) {
+            fprintf(stderr, "%s: bundle parent %s is not root-owned; refusing\n",
+                    HELPER_DISPLAY_NAME, dir);
+            return 4;
+        }
+        if (!(st.st_mode & S_ISVTX) &&
+            ((st.st_mode & S_IWOTH) || access(dir, W_OK) == 0)) {
+            fprintf(stderr, "%s: bundle parent %s is writable by this user; refusing\n",
+                    HELPER_DISPLAY_NAME, dir);
+            return 5;
+        }
+    }
+    return 0;
+}
+
 static void print_json_string(const char *value) {
     putchar('"');
     for (const unsigned char *p = (const unsigned char *)value; *p; p++) {
@@ -576,14 +694,14 @@ int main(int argc, char **argv) {
                 strerror(errno));
         return 9;
     }
-    uid_t bundle_owner = bundle_st.st_uid;
-    if (bundle_owner != current_uid && bundle_owner != 0) {
-        fprintf(stderr,
-                "%s: bundle owner %u is neither current user %u nor root; refusing\n",
-                HELPER_DISPLAY_NAME, (unsigned int)bundle_owner,
-                (unsigned int)current_uid);
+    uid_t bundle_owner = 0;
+    if (bundle_st.st_uid != bundle_owner) {
+        fprintf(stderr, "%s: bundle owner %u is not root; refusing\n",
+                HELPER_DISPLAY_NAME, (unsigned int)bundle_st.st_uid);
         return 4;
     }
+    ret = validate_root_ancestors(bundle_path);
+    if (ret != 0) return ret;
 
     struct passwd *pw = getpwuid(current_uid);
     if (!pw || !pw->pw_dir) {
@@ -661,6 +779,9 @@ int main(int argc, char **argv) {
     }
 
     ret = validate_ownership(python_interp, "Python interpreter", current_uid, bundle_owner, true, true);
+    if (ret != 0) return ret;
+
+    ret = validate_root_tree(bundle_path, bundle_path, 0);
     if (ret != 0) return ret;
 
     ret = validate_code_requirement(bundle_path, "app bundle", IMESSAGE_BUNDLE_ID,
